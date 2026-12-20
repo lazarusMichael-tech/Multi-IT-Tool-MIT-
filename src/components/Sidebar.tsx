@@ -1,12 +1,15 @@
 import {
+  AlertTriangle,
   BarChart3,
   Bookmark,
+  CloudDownload,
   Code2,
   Database,
   Disc3,
   Globe,
   HardDrive,
   Layers,
+  Loader2,
   MonitorCheck,
   Palette,
   RefreshCw,
@@ -15,21 +18,34 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react';
-import type { CategoryMeta, PlatformOS, ToolCategoryId } from '../types/toolkit';
+import type {
+  CategoryMeta,
+  DetectedHostOS,
+  InstallJobState,
+  PlatformOS,
+  ToolCategoryId,
+} from '../types/toolkit';
+import { getOSDisplayName, isOSMismatched } from '../utils/installProgress';
 import { MitBrandMark, PlatformIcon } from './ToolEmblem';
 
 interface SidebarProps {
   categories: CategoryMeta[];
   activeCategory: ToolCategoryId;
+  activeView: 'catalog' | 'downloads';
   categoryCounts: Record<ToolCategoryId, number>;
   selectedOS: PlatformOS;
+  hostOS: DetectedHostOS;
   installedCount: number;
   totalToolsCount: number;
   queueCount: number;
+  installJob: InstallJobState;
+  downloadHistoryCount: number;
   isAutoScanning?: boolean;
   isOpenMobile: boolean;
   onSelectCategory: (category: ToolCategoryId) => void;
   onSelectOS: (os: PlatformOS) => void;
+  onSwitchToHostOS: () => void;
+  onOpenDownloads: () => void;
   onOpenScriptBuilder: () => void;
   onOpenSystemCheck: () => void;
   onOpenCompliance: () => void;
@@ -53,21 +69,37 @@ const CATEGORY_ICONS: Record<ToolCategoryId, typeof Layers> = {
 export function Sidebar({
   categories,
   activeCategory,
+  activeView,
   categoryCounts,
   selectedOS,
+  hostOS,
   installedCount,
   totalToolsCount,
   queueCount,
+  installJob,
+  downloadHistoryCount,
   isAutoScanning = false,
   isOpenMobile,
   onSelectCategory,
   onSelectOS,
+  onSwitchToHostOS,
+  onOpenDownloads,
   onOpenScriptBuilder,
   onOpenSystemCheck,
   onOpenCompliance,
   onCloseMobile,
   onResetHome,
 }: SidebarProps) {
+  const osMismatch = isOSMismatched(selectedOS, hostOS);
+  const hostLabel = getOSDisplayName(hostOS);
+  const canSwitchHost = hostOS === 'windows' || hostOS === 'macos';
+  const downloadsBadgeCount =
+    installJob.isRunning
+      ? installJob.targetToolIds.length
+      : queueCount > 0
+        ? queueCount
+        : downloadHistoryCount;
+
   const sidebarBody = (
     <div className="flex flex-col h-full bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800">
       {/* App Brand */}
@@ -133,6 +165,26 @@ export function Sidebar({
             <span>macOS</span>
           </button>
         </div>
+        {osMismatch && (
+          <div
+            data-testid="sidebar-os-mismatch-banner"
+            className="mt-2.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900/70 flex items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-200"
+          >
+            <span className="flex items-center gap-1.5 min-w-0 truncate">
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span className="truncate">เครื่องนี้คือ {hostLabel}</span>
+            </span>
+            {canSwitchHost && (
+              <button
+                type="button"
+                onClick={onSwitchToHostOS}
+                className="font-semibold text-amber-800 dark:text-amber-300 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                สลับกลับ
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Category Navigation */}
@@ -142,7 +194,7 @@ export function Sidebar({
         </p>
         {categories.map((cat) => {
           const Icon = CATEGORY_ICONS[cat.id];
-          const isActive = activeCategory === cat.id;
+          const isActive = activeView === 'catalog' && activeCategory === cat.id;
           return (
             <button
               key={cat.id}
@@ -184,6 +236,52 @@ export function Sidebar({
 
       {/* Bottom Workspace Utilities */}
       <div className="p-4 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5 shrink-0">
+        <button
+          type="button"
+          data-testid="sidebar-downloads-btn"
+          onClick={() => {
+            onOpenDownloads();
+            onCloseMobile();
+          }}
+          aria-current={activeView === 'downloads' ? 'page' : undefined}
+          className={`relative w-full overflow-hidden flex items-center justify-between gap-2 px-3 py-2.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+            activeView === 'downloads'
+              ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800'
+              : 'bg-slate-50 hover:bg-slate-100 dark:bg-slate-800/70 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-100'
+          }`}
+        >
+          <span className="flex items-center gap-2 whitespace-nowrap min-w-0">
+            {installJob.isRunning ? (
+              <Loader2 className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 animate-spin" />
+            ) : (
+              <CloudDownload
+                className={`w-4 h-4 shrink-0 ${
+                  activeView === 'downloads'
+                    ? 'text-blue-600 dark:text-blue-400'
+                    : 'text-slate-600 dark:text-slate-300'
+                }`}
+              />
+            )}
+            <span className="truncate">การดาวน์โหลด</span>
+          </span>
+          {installJob.isRunning ? (
+            <span className="font-mono tabular-nums font-bold text-blue-700 dark:text-blue-300 shrink-0">
+              {installJob.overallProgress}%
+            </span>
+          ) : downloadsBadgeCount > 0 ? (
+            <span className="font-mono tabular-nums text-[11px] font-semibold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-700 text-slate-700 dark:text-slate-200 shrink-0">
+              {downloadsBadgeCount}
+            </span>
+          ) : null}
+          {installJob.isRunning && (
+            <span
+              className="absolute bottom-0 left-0 h-1 bg-blue-600 dark:bg-blue-400 transition-all duration-300 ease-out"
+              style={{ width: `${Math.max(4, Math.min(100, installJob.overallProgress))}%` }}
+              aria-hidden="true"
+            />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() => {

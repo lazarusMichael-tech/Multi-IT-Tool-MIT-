@@ -1,11 +1,17 @@
 import type {
   InstallJobState,
+  InstallPhase,
   ITTool,
   NativeInstallProgressEvent,
   ParsedSystemCheckResult,
   PlatformOS,
   SystemCheckPayload,
+  ToolInstallProgress,
 } from '../types/toolkit';
+import {
+  calculateOverallInstallProgress,
+  parseProgressFromOutputLine,
+} from './installProgress';
 
 export interface ToolDetectionProbe {
   windows: {
@@ -1027,6 +1033,7 @@ export function hasNativeDesktopInstaller(): boolean {
 
 export function createIdleInstallJob(): InstallJobState {
   return {
+    jobId: null,
     isRunning: false,
     targetToolIds: [],
     currentToolId: null,
@@ -1034,8 +1041,12 @@ export function createIdleInstallJob(): InstallJobState {
     total: 0,
     completedIds: [],
     failed: [],
+    itemsByToolId: {},
+    overallProgress: 0,
     statusMessage: null,
     logs: [],
+    startedAt: null,
+    finishedAt: null,
     finished: false,
     cancelled: false,
   };
@@ -1045,9 +1056,102 @@ export function reduceInstallProgressEvent(
   prev: InstallJobState,
   event: NativeInstallProgressEvent
 ): InstallJobState {
-  const nextLogs = event.logLine
-    ? [...prev.logs, event.logLine].slice(-80)
-    : prev.logs;
+  const nowIso = new Date().toISOString();
+  const prevItem: ToolInstallProgress = prev.itemsByToolId[event.toolId] ?? {
+    toolId: event.toolId,
+    status: 'queued',
+    phase: 'queued',
+    progress: 0,
+    logs: [],
+  };
+
+  const parsedLog = event.logLine
+    ? parseProgressFromOutputLine(event.logLine, prevItem.progress, prevItem.phase)
+    : null;
+
+  const shouldAppendLog = Boolean(
+    event.logLine && (!parsedLog || (!parsedLog.isProgressOnlyLine && parsedLog.cleanLine))
+  );
+  const logEntry = parsedLog?.cleanLine ?? event.logLine;
+
+  const nextLogs =
+    shouldAppendLog && logEntry
+      ? [...prev.logs, logEntry].slice(-80)
+      : prev.logs;
+
+  const nextItemLogs =
+    shouldAppendLog && logEntry
+      ? [...prevItem.logs, logEntry].slice(-40)
+      : prevItem.logs;
+
+  let nextPhase: InstallPhase = prevItem.phase;
+  let nextProgress = prevItem.progress;
+  let nextError = prevItem.error;
+  let nextStartedAt = prevItem.startedAt;
+  let nextFinishedAt = prevItem.finishedAt;
+
+  if (event.status === 'starting') {
+    nextPhase = event.phase ?? 'preparing';
+    nextProgress = Math.max(prevItem.progress, Math.min(99, Math.round(event.progress ?? 4)));
+    nextStartedAt = nextStartedAt ?? nowIso;
+    nextFinishedAt = undefined;
+    nextError = undefined;
+  } else if (event.status === 'running') {
+    nextStartedAt = nextStartedAt ?? nowIso;
+    const candidateFromEvent =
+      typeof event.progress === 'number' && Number.isFinite(event.progress)
+        ? Math.round(event.progress)
+        : prevItem.progress;
+    const candidateFromLog = parsedLog ? parsedLog.progress : prevItem.progress;
+    nextProgress = Math.min(99, Math.max(prevItem.progress, candidateFromEvent, candidateFromLog));
+    nextPhase = event.phase ?? (parsedLog ? parsedLog.phase : prevItem.phase);
+    if (nextPhase === 'queued') {
+      nextPhase = 'preparing';
+    }
+  } else if (event.status === 'success') {
+    nextPhase = 'completed';
+    nextProgress = 100;
+    nextFinishedAt = nowIso;
+    nextError = undefined;
+  } else if (event.status === 'error') {
+    nextPhase = 'failed';
+    nextProgress =
+      typeof event.progress === 'number' && Number.isFinite(event.progress)
+        ? Math.max(0, Math.min(99, Math.round(event.progress)))
+        : prevItem.progress;
+    nextError = event.message || 'ติดตั้งไม่สำเร็จ';
+    nextFinishedAt = nowIso;
+  } else if (event.status === 'cancelled') {
+    nextPhase = 'cancelled';
+    nextProgress =
+      typeof event.progress === 'number' && Number.isFinite(event.progress)
+        ? Math.max(0, Math.min(99, Math.round(event.progress)))
+        : prevItem.progress;
+    nextFinishedAt = nowIso;
+  }
+
+  const nextItem: ToolInstallProgress = {
+    ...prevItem,
+    status: event.status,
+    phase: nextPhase,
+    progress: nextProgress,
+    transferredText:
+      event.transferredText ?? parsedLog?.transferredText ?? prevItem.transferredText,
+    message: event.message ?? prevItem.message,
+    error: nextError,
+    startedAt: nextStartedAt,
+    finishedAt: nextFinishedAt,
+    logs: nextItemLogs,
+  };
+
+  const nextItemsByToolId: Record<string, ToolInstallProgress> = {
+    ...prev.itemsByToolId,
+    [event.toolId]: nextItem,
+  };
+
+  const nextTargetIds = prev.targetToolIds.includes(event.toolId)
+    ? prev.targetToolIds
+    : [...prev.targetToolIds, event.toolId];
 
   const nextCompleted =
     event.status === 'success' && !prev.completedIds.includes(event.toolId)
@@ -1060,15 +1164,21 @@ export function reduceInstallProgressEvent(
           ...prev.failed.filter((f) => f.toolId !== event.toolId),
           { toolId: event.toolId, error: event.message || 'ติดตั้งไม่สำเร็จ' },
         ]
-      : prev.failed;
+      : event.status === 'success'
+        ? prev.failed.filter((f) => f.toolId !== event.toolId)
+        : prev.failed;
 
   return {
     ...prev,
+    jobId: event.jobId ?? prev.jobId,
+    targetToolIds: nextTargetIds,
     currentToolId: event.toolId,
     currentIndex: event.index ?? prev.currentIndex,
     total: event.total ?? prev.total,
     completedIds: nextCompleted,
     failed: nextFailed,
+    itemsByToolId: nextItemsByToolId,
+    overallProgress: calculateOverallInstallProgress(nextTargetIds, nextItemsByToolId),
     statusMessage: event.message ?? prev.statusMessage,
     logs: nextLogs,
     cancelled: event.status === 'cancelled' ? true : prev.cancelled,

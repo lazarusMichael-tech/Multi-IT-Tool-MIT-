@@ -1,13 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Menu, Moon, Search, Sun, TerminalSquare } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronRight,
+  Loader2,
+  Menu,
+  Moon,
+  Search,
+  Sun,
+  TerminalSquare,
+} from 'lucide-react';
 import { CATEGORIES, IT_TOOLS, STARTER_PACKS } from './data/tools';
 import type {
+  DetectedHostOS,
+  DownloadHistoryEntry,
   InstallComplexity,
   InstallJobState,
+  ITTool,
   PlatformOS,
   StarterPack,
   ToolCategoryId,
+  ToolInstallProgress,
 } from './types/toolkit';
+import {
+  buildHistoryEntriesFromJob,
+  calculateOverallInstallProgress,
+  createInitialJobItems,
+  detectHostOS,
+  getOSDisplayName,
+  isOSMismatched,
+} from './utils/installProgress';
 import {
   createIdleInstallJob,
   hasNativeDesktopInstaller,
@@ -16,10 +37,20 @@ import {
   runNativeDesktopAutoScan,
   shouldTriggerFocusRescan,
 } from './utils/systemCheck';
-import { filterTools, getCategoryCounts, toggleIdInList } from './utils/toolkitLogic';
+import {
+  canAutoInstallToolOnOS,
+  filterTools,
+  getCategoryCounts,
+  toggleIdInList,
+} from './utils/toolkitLogic';
 import { CatalogView } from './components/CatalogView';
 import { ComplianceModal } from './components/ComplianceModal';
+import { DownloadsView } from './components/DownloadsView';
 import { InstallConsentModal } from './components/InstallConsentModal';
+import {
+  OSMismatchConfirmModal,
+  type OSMismatchRequest,
+} from './components/OSMismatchConfirmModal';
 import { ScriptBuilderModal } from './components/ScriptBuilderModal';
 import { Sidebar } from './components/Sidebar';
 import { SystemCheckModal } from './components/SystemCheckModal';
@@ -33,7 +64,10 @@ const STORAGE_KEYS = {
   installedVersions: 'mit_installed_versions',
   lastScanAt: 'mit_last_scan_at',
   queue: 'mit_install_queue',
+  downloadHistory: 'mit_download_history',
 };
+
+const MAX_HISTORY_ENTRIES = 50;
 
 function loadJsonArray(key: string, fallback: string[]): string[] {
   try {
@@ -71,6 +105,49 @@ function loadOptionalString(key: string): string | null {
   }
 }
 
+function loadDownloadHistory(key: string): DownloadHistoryEntry[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (entry): entry is DownloadHistoryEntry =>
+          Boolean(entry) &&
+          typeof entry === 'object' &&
+          typeof entry.id === 'string' &&
+          typeof entry.toolId === 'string' &&
+          (entry.os === 'windows' || entry.os === 'macos') &&
+          typeof entry.timestamp === 'string'
+      )
+      .slice(0, MAX_HISTORY_ENTRIES);
+  } catch {
+    return [];
+  }
+}
+
+function hasSavedOSPreference(): boolean {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEYS.os);
+    return saved === 'windows' || saved === 'macos';
+  } catch {
+    return false;
+  }
+}
+
+function triggerTextDownload(filename: string, content: string): void {
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
 function detectInitialOS(): PlatformOS {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEYS.os);
@@ -78,10 +155,10 @@ function detectInitialOS(): PlatformOS {
   } catch {
     // ignore storage access issues
   }
-  if (typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || navigator.userAgent)) {
-    return 'macos';
-  }
-  return 'windows';
+  const detected = detectHostOS({
+    nativePlatform: typeof window !== 'undefined' ? window.mitDesktop?.platform : undefined,
+  });
+  return detected === 'macos' ? 'macos' : 'windows';
 }
 
 function detectInitialTheme(): 'light' | 'dark' {
@@ -95,8 +172,14 @@ function detectInitialTheme(): 'light' | 'dark' {
 }
 
 export default function App() {
+  const [hostOS, setHostOS] = useState<DetectedHostOS>(() =>
+    detectHostOS({
+      nativePlatform: typeof window !== 'undefined' ? window.mitDesktop?.platform : undefined,
+    })
+  );
   const [selectedOS, setSelectedOS] = useState<PlatformOS>(detectInitialOS);
   const [theme, setTheme] = useState<'light' | 'dark'>(detectInitialTheme);
+  const [activeView, setActiveView] = useState<'catalog' | 'downloads'>('catalog');
   const [activeCategory, setActiveCategory] = useState<ToolCategoryId>('all');
   const [complexityFilter, setComplexityFilter] = useState<'all' | InstallComplexity>('all');
   const [selectedToolId, setSelectedToolId] = useState<string | null>(null);
@@ -116,20 +199,183 @@ export default function App() {
   const [queueIds, setQueueIds] = useState<string[]>(() =>
     loadJsonArray(STORAGE_KEYS.queue, ['vscode', 'git', 'nodejs'])
   );
+  const [downloadHistory, setDownloadHistory] = useState<DownloadHistoryEntry[]>(() =>
+    loadDownloadHistory(STORAGE_KEYS.downloadHistory)
+  );
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isScriptModalOpen, setIsScriptModalOpen] = useState(false);
   const [isSystemCheckOpen, setIsSystemCheckOpen] = useState(false);
   const [isComplianceModalOpen, setIsComplianceModalOpen] = useState(false);
   const [pendingInstallToolIds, setPendingInstallToolIds] = useState<string[] | null>(null);
+  const [osMismatchRequest, setOsMismatchRequest] = useState<OSMismatchRequest | null>(null);
   const [isAutoScanning, setIsAutoScanning] = useState(false);
   const [installJob, setInstallJob] = useState<InstallJobState>(createIdleInstallJob);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const lastAutoScanMsRef = useRef<number | null>(null);
   const isScanningRef = useRef(false);
+  const hasSavedOSPreferenceRef = useRef<boolean>(hasSavedOSPreference());
+  const pendingOpenDownloadsRef = useRef<boolean>(false);
+  const installJobRef = useRef<InstallJobState>(installJob);
+  installJobRef.current = installJob;
 
   const allToolIds = useMemo(() => IT_TOOLS.map((tool) => tool.id), []);
   const canNativeInstall = hasNativeDesktopInstaller();
+  const osMismatch = isOSMismatched(selectedOS, hostOS);
+  const hostLabel = getOSDisplayName(hostOS);
+  const canSwitchHost = hostOS === 'windows' || hostOS === 'macos';
+
+  const appendDownloadHistory = useCallback((entries: DownloadHistoryEntry[]) => {
+    if (entries.length === 0) return;
+    setDownloadHistory((prev) => [...entries, ...prev].slice(0, MAX_HISTORY_ENTRIES));
+  }, []);
+
+  const handleSwitchToHostOS = useCallback(() => {
+    if (hostOS === 'windows' || hostOS === 'macos') {
+      hasSavedOSPreferenceRef.current = true;
+      setSelectedOS(hostOS);
+    }
+  }, [hostOS]);
+
+  const handleRequestSelectOS = useCallback(
+    (nextOS: PlatformOS) => {
+      if (nextOS === selectedOS) return;
+      if (isOSMismatched(nextOS, hostOS)) {
+        setOsMismatchRequest({
+          mode: 'switch',
+          targetOS: nextOS,
+          onConfirmProceed: () => {
+            hasSavedOSPreferenceRef.current = true;
+            setSelectedOS(nextOS);
+          },
+          onSwitchToHostOS: () => {
+            if (hostOS === 'windows' || hostOS === 'macos') {
+              hasSavedOSPreferenceRef.current = true;
+              setSelectedOS(hostOS);
+            }
+          },
+        });
+        return;
+      }
+      hasSavedOSPreferenceRef.current = true;
+      setSelectedOS(nextOS);
+    },
+    [selectedOS, hostOS]
+  );
+
+  const handleRequestToolDownload = useCallback(
+    (tool: ITTool, os: PlatformOS) => {
+      const performDownload = () => {
+        const targetUrl = tool.downloads[os].url;
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        appendDownloadHistory([
+          {
+            id: `dl-${tool.id}-${Date.now()}`,
+            toolId: tool.id,
+            os,
+            method: 'manual-download',
+            status: 'opened',
+            progress: 100,
+            phase: 'completed',
+            message: 'เปิดลิงก์ดาวน์โหลดทางการแล้ว',
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      };
+
+      if (isOSMismatched(os, hostOS)) {
+        setOsMismatchRequest({
+          mode: 'action',
+          targetOS: os,
+          actionLabel: `ดาวน์โหลดตัวติดตั้ง ${tool.name}`,
+          onConfirmProceed: performDownload,
+          onSwitchToHostOS: () => {
+            if (hostOS === 'windows' || hostOS === 'macos') {
+              hasSavedOSPreferenceRef.current = true;
+              setSelectedOS(hostOS);
+            }
+          },
+        });
+        return;
+      }
+
+      performDownload();
+    },
+    [hostOS, appendDownloadHistory]
+  );
+
+  const handleRequestScriptDownload = useCallback(
+    (
+      script: { filename: string; shellLabel: string; content: string },
+      os: PlatformOS,
+      toolCount: number
+    ) => {
+      const performDownload = () => {
+        triggerTextDownload(script.filename, script.content);
+        appendDownloadHistory([
+          {
+            id: `script-${os}-${Date.now()}`,
+            toolId: 'mit-batch-script',
+            title: `สคริปต์ติดตั้ง ${script.filename}`,
+            subtitle: `${toolCount} โปรแกรม · ${script.shellLabel}`,
+            os,
+            method: 'script-download',
+            status: 'opened',
+            progress: 100,
+            phase: 'completed',
+            message: `ดาวน์โหลดไฟล์ ${script.filename} แล้ว`,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      };
+
+      if (isOSMismatched(os, hostOS)) {
+        setOsMismatchRequest({
+          mode: 'action',
+          targetOS: os,
+          actionLabel: `ดาวน์โหลดสคริปต์ ${script.filename}`,
+          onConfirmProceed: performDownload,
+          onSwitchToHostOS: () => {
+            if (hostOS === 'windows' || hostOS === 'macos') {
+              hasSavedOSPreferenceRef.current = true;
+              setSelectedOS(hostOS);
+            }
+          },
+        });
+        return;
+      }
+
+      performDownload();
+    },
+    [hostOS, appendDownloadHistory]
+  );
+
+  const handleRequestSystemCheckScriptDownload = useCallback(
+    (script: { filename: string; shellLabel: string; content: string }, os: PlatformOS) => {
+      const performDownload = () => {
+        triggerTextDownload(script.filename, script.content);
+      };
+
+      if (isOSMismatched(os, hostOS)) {
+        setOsMismatchRequest({
+          mode: 'action',
+          targetOS: os,
+          actionLabel: `ดาวน์โหลดสคริปต์สแกนเครื่อง ${script.filename}`,
+          onConfirmProceed: performDownload,
+          onSwitchToHostOS: () => {
+            if (hostOS === 'windows' || hostOS === 'macos') {
+              hasSavedOSPreferenceRef.current = true;
+              setSelectedOS(hostOS);
+            }
+          },
+        });
+        return;
+      }
+
+      performDownload();
+    },
+    [hostOS]
+  );
 
   const triggerNativeScan = useCallback(async () => {
     if (!hasNativeDesktopScanner() || isScanningRef.current) {
@@ -145,7 +391,10 @@ export default function App() {
         setInstalledVersions(outcome.result.versions);
         setLastScannedAt(outcome.result.scannedAt ?? new Date().toISOString());
         if (outcome.result.detectedOS) {
-          setSelectedOS(outcome.result.detectedOS);
+          setHostOS(outcome.result.detectedOS);
+          if (!hasSavedOSPreferenceRef.current) {
+            setSelectedOS(outcome.result.detectedOS);
+          }
         }
         return { ok: true, count: outcome.result.installedIds.length };
       }
@@ -160,7 +409,11 @@ export default function App() {
   useEffect(() => {
     if (!window.mitDesktop?.onInstallProgress) return;
     const unsubscribe = window.mitDesktop.onInstallProgress((event) => {
-      setInstallJob((prev) => reduceInstallProgressEvent(prev, event));
+      setInstallJob((prev) => {
+        const next = reduceInstallProgressEvent(prev, event);
+        installJobRef.current = next;
+        return next;
+      });
     });
     return () => {
       unsubscribe?.();
@@ -168,11 +421,14 @@ export default function App() {
   }, []);
 
   const runNativeInstall = useCallback(
-    async (toolIds: string[]) => {
+    async (toolIds: string[], options?: { openDownloadsOnStart?: boolean }) => {
       if (!hasNativeDesktopInstaller() || toolIds.length === 0) return;
       const uniqueIds = Array.from(new Set(toolIds));
-
-      setInstallJob({
+      const startedAtIso = new Date().toISOString();
+      const jobId = `job-${Date.now()}`;
+      const initialItems = createInitialJobItems(uniqueIds, startedAtIso);
+      const initialJob: InstallJobState = {
+        jobId,
         isRunning: true,
         targetToolIds: uniqueIds,
         currentToolId: uniqueIds[0],
@@ -180,11 +436,96 @@ export default function App() {
         total: uniqueIds.length,
         completedIds: [],
         failed: [],
+        itemsByToolId: initialItems,
+        overallProgress: calculateOverallInstallProgress(uniqueIds, initialItems),
         statusMessage: `กำลังเตรียมติดตั้ง ${uniqueIds.length} โปรแกรม...`,
         logs: [],
+        startedAt: startedAtIso,
+        finishedAt: null,
         finished: false,
         cancelled: false,
-      });
+      };
+
+      installJobRef.current = initialJob;
+      setInstallJob(initialJob);
+
+      if (options?.openDownloadsOnStart || uniqueIds.length > 1) {
+        setIsScriptModalOpen(false);
+        setSelectedToolId(null);
+        setActiveView('downloads');
+      }
+
+      const finalizeJob = (
+        prev: InstallJobState,
+        outcome: {
+          cancelled: boolean;
+          installed: string[];
+          failed: { toolId: string; error: string }[];
+          statusMessage: string;
+        },
+        finishedAtIso: string
+      ): InstallJobState => {
+        const completedSet = new Set([...prev.completedIds, ...outcome.installed]);
+        const failedMap = new Map<string, string>();
+        for (const f of prev.failed) failedMap.set(f.toolId, f.error);
+        for (const f of outcome.failed) failedMap.set(f.toolId, f.error);
+
+        const nextItems: Record<string, ToolInstallProgress> = { ...prev.itemsByToolId };
+        for (const id of uniqueIds) {
+          const existing = nextItems[id] ?? {
+            toolId: id,
+            status: 'queued',
+            phase: 'queued',
+            progress: 0,
+            logs: [],
+          };
+          if (completedSet.has(id)) {
+            nextItems[id] = {
+              ...existing,
+              status: 'success',
+              phase: 'completed',
+              progress: 100,
+              error: undefined,
+              finishedAt: existing.finishedAt ?? finishedAtIso,
+            };
+          } else if (failedMap.has(id)) {
+            nextItems[id] = {
+              ...existing,
+              status: 'error',
+              phase: 'failed',
+              error: failedMap.get(id),
+              finishedAt: existing.finishedAt ?? finishedAtIso,
+            };
+          } else if (outcome.cancelled) {
+            nextItems[id] = {
+              ...existing,
+              status: 'cancelled',
+              phase: 'cancelled',
+              finishedAt: existing.finishedAt ?? finishedAtIso,
+            };
+          }
+        }
+
+        const nextFailed = Array.from(failedMap.entries())
+          .filter(([toolId]) => !completedSet.has(toolId))
+          .map(([toolId, error]) => ({ toolId, error }));
+
+        return {
+          ...prev,
+          isRunning: false,
+          finished: true,
+          cancelled: outcome.cancelled,
+          completedIds: Array.from(completedSet),
+          failed: nextFailed,
+          itemsByToolId: nextItems,
+          overallProgress: calculateOverallInstallProgress(uniqueIds, nextItems),
+          statusMessage: outcome.statusMessage,
+          finishedAt: finishedAtIso,
+        };
+      };
+
+      const targetOSForHistory: PlatformOS =
+        hostOS === 'windows' || hostOS === 'macos' ? hostOS : selectedOS;
 
       try {
         const result =
@@ -192,51 +533,101 @@ export default function App() {
             ? await window.mitDesktop.installTool(uniqueIds[0])
             : await window.mitDesktop!.installBatch!(uniqueIds);
 
-        setInstallJob((prev) => ({
-          ...prev,
-          isRunning: false,
-          finished: true,
-          cancelled: Boolean(result.cancelled),
-          completedIds: Array.from(new Set([...prev.completedIds, ...(result.installed ?? [])])),
-          failed: result.failed?.length ? result.failed : prev.failed,
-          statusMessage: result.cancelled
-            ? 'ยกเลิกการติดตั้งแล้ว'
-            : result.ok
-              ? `ติดตั้งสำเร็จ ${result.installed.length}/${uniqueIds.length} โปรแกรม — กำลังอัปเดตสถานะเครื่อง...`
-              : result.error || `ติดตั้งเสร็จสิ้น (สำเร็จ ${result.installed.length}, ไม่สำเร็จ ${result.failed.length})`,
-        }));
+        const finishedAtIso = new Date().toISOString();
+        const finalState = finalizeJob(
+          installJobRef.current,
+          {
+            cancelled: Boolean(result.cancelled),
+            installed: result.installed ?? [],
+            failed: result.failed ?? [],
+            statusMessage: result.cancelled
+              ? 'ยกเลิกการติดตั้งแล้ว'
+              : result.ok
+                ? `ติดตั้งสำเร็จ ${result.installed.length}/${uniqueIds.length} โปรแกรม — กำลังอัปเดตสถานะเครื่อง...`
+                : result.error ||
+                  `ติดตั้งเสร็จสิ้น (สำเร็จ ${result.installed.length}, ไม่สำเร็จ ${result.failed.length})`,
+          },
+          finishedAtIso
+        );
+        installJobRef.current = finalState;
+        setInstallJob(finalState);
+        appendDownloadHistory(
+          buildHistoryEntriesFromJob(finalState, targetOSForHistory, finishedAtIso)
+        );
       } catch {
-        setInstallJob((prev) => ({
-          ...prev,
-          isRunning: false,
-          finished: true,
-          statusMessage: 'เกิดข้อผิดพลาดระหว่างสั่งติดตั้งผ่าน Desktop Bridge',
-        }));
+        const finishedAtIso = new Date().toISOString();
+        const finalState = finalizeJob(
+          installJobRef.current,
+          {
+            cancelled: false,
+            installed: [],
+            failed: uniqueIds.map((id) => ({
+              toolId: id,
+              error: 'เกิดข้อผิดพลาดระหว่างสั่งติดตั้งผ่าน Desktop Bridge',
+            })),
+            statusMessage: 'เกิดข้อผิดพลาดระหว่างสั่งติดตั้งผ่าน Desktop Bridge',
+          },
+          finishedAtIso
+        );
+        installJobRef.current = finalState;
+        setInstallJob(finalState);
+        appendDownloadHistory(
+          buildHistoryEntriesFromJob(finalState, targetOSForHistory, finishedAtIso)
+        );
       }
 
       // Immediately refresh installed status & versions after native install finishes
       await triggerNativeScan();
     },
-    [triggerNativeScan]
+    [triggerNativeScan, appendDownloadHistory, hostOS, selectedOS]
   );
 
   const handleCancelNativeInstall = useCallback(() => {
     void window.mitDesktop?.cancelInstall?.();
   }, []);
 
-  const requestNativeInstall = useCallback((toolIds: string[]) => {
-    if (!hasNativeDesktopInstaller() || toolIds.length === 0) return;
-    const uniqueValidIds = Array.from(new Set(toolIds)).filter((id) =>
-      IT_TOOLS.some((tool) => tool.id === id)
-    );
-    if (uniqueValidIds.length === 0) return;
-    setPendingInstallToolIds(uniqueValidIds);
-  }, []);
+  const requestNativeInstall = useCallback(
+    (toolIds: string[], options?: { openDownloadsOnStart?: boolean }) => {
+      if (!hasNativeDesktopInstaller() || toolIds.length === 0) return;
+      const uniqueValidIds = Array.from(new Set(toolIds)).filter((id) =>
+        IT_TOOLS.some((tool) => tool.id === id)
+      );
+      if (uniqueValidIds.length === 0) return;
+
+      if (isOSMismatched(selectedOS, hostOS)) {
+        setOsMismatchRequest({
+          mode: 'native-install',
+          targetOS: selectedOS,
+          onSwitchToHostOS: () => {
+            if (hostOS === 'windows' || hostOS === 'macos') {
+              hasSavedOSPreferenceRef.current = true;
+              setSelectedOS(hostOS);
+              const compatibleIds = uniqueValidIds.filter((id) => {
+                const tool = IT_TOOLS.find((t) => t.id === id);
+                return tool ? canAutoInstallToolOnOS(tool, hostOS) : false;
+              });
+              if (compatibleIds.length > 0) {
+                pendingOpenDownloadsRef.current = Boolean(options?.openDownloadsOnStart);
+                setPendingInstallToolIds(compatibleIds);
+              }
+            }
+          },
+        });
+        return;
+      }
+
+      pendingOpenDownloadsRef.current = Boolean(options?.openDownloadsOnStart);
+      setPendingInstallToolIds(uniqueValidIds);
+    },
+    [selectedOS, hostOS]
+  );
 
   const handleConfirmNativeInstall = useCallback(
     (confirmedIds: string[]) => {
+      const openDownloadsOnStart = pendingOpenDownloadsRef.current || confirmedIds.length > 1;
+      pendingOpenDownloadsRef.current = false;
       setPendingInstallToolIds(null);
-      void runNativeInstall(confirmedIds);
+      void runNativeInstall(confirmedIds, { openDownloadsOnStart });
     },
     [runNativeInstall]
   );
@@ -326,6 +717,14 @@ export default function App() {
     }
   }, [queueIds]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.downloadHistory, JSON.stringify(downloadHistory));
+    } catch {
+      // ignore
+    }
+  }, [downloadHistory]);
+
   // Global "/" shortcut to focus search and Escape to close modals
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -337,7 +736,9 @@ export default function App() {
         event.preventDefault();
         searchInputRef.current?.focus();
       } else if (event.key === 'Escape') {
-        if (isComplianceModalOpen) {
+        if (osMismatchRequest) {
+          setOsMismatchRequest(null);
+        } else if (isComplianceModalOpen) {
           setIsComplianceModalOpen(false);
         } else if (pendingInstallToolIds) {
           setPendingInstallToolIds(null);
@@ -349,7 +750,13 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isScriptModalOpen, isSystemCheckOpen, isComplianceModalOpen, pendingInstallToolIds]);
+  }, [
+    osMismatchRequest,
+    isScriptModalOpen,
+    isSystemCheckOpen,
+    isComplianceModalOpen,
+    pendingInstallToolIds,
+  ]);
 
   const categoryCounts = useMemo(
     () => getCategoryCounts(IT_TOOLS, favorites),
@@ -385,12 +792,24 @@ export default function App() {
     [pendingInstallToolIds]
   );
 
+  const activeInstallToolName = useMemo(() => {
+    if (!installJob.currentToolId) return null;
+    return IT_TOOLS.find((t) => t.id === installJob.currentToolId)?.name ?? installJob.currentToolId;
+  }, [installJob.currentToolId]);
+
   const currentCategoryLabel =
     CATEGORIES.find((c) => c.id === activeCategory)?.label ?? 'โปรแกรมทั้งหมด';
 
   const handleSelectCategory = (category: ToolCategoryId) => {
+    setActiveView('catalog');
     setActiveCategory(category);
     setSelectedToolId(null);
+  };
+
+  const handleOpenDownloads = () => {
+    setActiveView('downloads');
+    setSelectedToolId(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSelectTool = (toolId: string) => {
@@ -401,6 +820,7 @@ export default function App() {
   const handleSearchChange = (value: string) => {
     setSearchQuery(value);
     if (value.trim()) {
+      setActiveView('catalog');
       if (selectedToolId) setSelectedToolId(null);
       if (activeCategory !== 'all') setActiveCategory('all');
     }
@@ -416,20 +836,27 @@ export default function App() {
       <Sidebar
         categories={CATEGORIES}
         activeCategory={activeCategory}
+        activeView={activeView}
         categoryCounts={categoryCounts}
         selectedOS={selectedOS}
+        hostOS={hostOS}
         installedCount={installedIds.length}
         totalToolsCount={IT_TOOLS.length}
         queueCount={queueIds.length}
+        installJob={installJob}
+        downloadHistoryCount={downloadHistory.length}
         isAutoScanning={isAutoScanning}
         isOpenMobile={isMobileSidebarOpen}
         onSelectCategory={handleSelectCategory}
-        onSelectOS={setSelectedOS}
+        onSelectOS={handleRequestSelectOS}
+        onSwitchToHostOS={handleSwitchToHostOS}
+        onOpenDownloads={handleOpenDownloads}
         onOpenScriptBuilder={() => setIsScriptModalOpen(true)}
         onOpenSystemCheck={() => setIsSystemCheckOpen(true)}
         onOpenCompliance={() => setIsComplianceModalOpen(true)}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         onResetHome={() => {
+          setActiveView('catalog');
           setActiveCategory('all');
           setComplexityFilter('all');
           setSelectedToolId(null);
@@ -456,6 +883,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  setActiveView('catalog');
                   setSelectedToolId(null);
                   setActiveCategory('all');
                   setComplexityFilter('all');
@@ -473,7 +901,9 @@ export default function App() {
                     onClick={() => setSelectedToolId(null)}
                     className="hidden sm:inline text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {selectedTool.categoryLabel}
+                    {activeView === 'downloads'
+                      ? 'การดาวน์โหลดและการติดตั้ง'
+                      : selectedTool.categoryLabel}
                   </button>
                   <ChevronRight
                     className="hidden sm:inline w-4 h-4 text-slate-400 shrink-0"
@@ -481,6 +911,16 @@ export default function App() {
                   />
                   <span className="font-medium text-slate-900 dark:text-white truncate">
                     {selectedTool.name}
+                  </span>
+                </>
+              ) : activeView === 'downloads' ? (
+                <>
+                  <ChevronRight
+                    className="hidden sm:inline w-4 h-4 text-slate-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="hidden sm:inline text-slate-600 dark:text-slate-300 truncate">
+                    การดาวน์โหลดและการติดตั้ง
                   </span>
                 </>
               ) : (
@@ -497,9 +937,39 @@ export default function App() {
             </nav>
           </div>
 
-          {/* Right: Global Search + Theme + Batch Script Action */}
+          {/* Right: Status Pills + Global Search + Theme + Batch Script Action */}
           <div className="flex items-center gap-2 sm:gap-2.5 flex-1 sm:flex-initial justify-end min-w-0">
-            <div className="relative flex-1 max-w-[215px] sm:flex-initial sm:w-64 md:w-72">
+            {installJob.isRunning && (
+              <button
+                type="button"
+                data-testid="header-install-progress-pill"
+                onClick={handleOpenDownloads}
+                className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                <span className="max-w-[120px] truncate">
+                  {activeInstallToolName ?? 'กำลังติดตั้ง'}
+                </span>
+                <span className="font-mono tabular-nums">· {installJob.overallProgress}%</span>
+              </button>
+            )}
+
+            {osMismatch && canSwitchHost && (
+              <button
+                type="button"
+                data-testid="header-os-mismatch-pill"
+                onClick={handleSwitchToHostOS}
+                title={`คลิกเพื่อสลับกลับเป็นโหมด ${hostLabel}`}
+                className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-amber-50 text-amber-900 border border-amber-200 dark:bg-amber-950/45 dark:text-amber-200 dark:border-amber-900/70 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>
+                  โหมด {getOSDisplayName(selectedOS)} ≠ เครื่อง {hostLabel}
+                </span>
+              </button>
+            )}
+
+            <div className="relative flex-1 max-w-[215px] sm:flex-initial sm:w-56 md:w-64">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <label htmlFor="global-tool-search" className="sr-only">
                 ค้นหาโปรแกรมหรือคำสั่ง
@@ -550,13 +1020,55 @@ export default function App() {
               canNativeInstall={canNativeInstall}
               installJob={installJob}
               onBack={() => setSelectedToolId(null)}
-              onSelectOS={setSelectedOS}
+              onSelectOS={handleRequestSelectOS}
               onToggleFavorite={(id) => setFavorites((prev) => toggleIdInList(prev, id))}
               onToggleInstalled={(id) => setInstalledIds((prev) => toggleIdInList(prev, id))}
               onToggleQueue={(id) => setQueueIds((prev) => toggleIdInList(prev, id))}
               onNativeInstallTool={(id) => requestNativeInstall([id])}
               onCancelInstall={handleCancelNativeInstall}
               onOpenCompliance={() => setIsComplianceModalOpen(true)}
+              onRequestDownloadLink={handleRequestToolDownload}
+              onOpenDownloads={handleOpenDownloads}
+            />
+          ) : activeView === 'downloads' ? (
+            <DownloadsView
+              tools={IT_TOOLS}
+              selectedOS={selectedOS}
+              hostOS={hostOS}
+              canNativeInstall={canNativeInstall}
+              isAutoScanning={isAutoScanning}
+              installedIds={installedIds}
+              installedVersions={installedVersions}
+              queueIds={queueIds}
+              installJob={installJob}
+              history={downloadHistory}
+              onRunScan={() => {
+                if (hasNativeDesktopScanner()) {
+                  void triggerNativeScan();
+                } else {
+                  setIsSystemCheckOpen(true);
+                }
+              }}
+              onOpenTool={handleSelectTool}
+              onNativeInstallTools={(ids) =>
+                requestNativeInstall(ids, { openDownloadsOnStart: true })
+              }
+              onRequestManualDownload={handleRequestToolDownload}
+              onCancelInstall={handleCancelNativeInstall}
+              onRemoveFromQueue={(id) => setQueueIds((prev) => prev.filter((item) => item !== id))}
+              onClearQueue={() => setQueueIds([])}
+              onOpenScriptBuilder={() => setIsScriptModalOpen(true)}
+              onRemoveHistoryEntry={(entryId) =>
+                setDownloadHistory((prev) => prev.filter((entry) => entry.id !== entryId))
+              }
+              onClearHistory={() => setDownloadHistory([])}
+              onSwitchToHostOS={handleSwitchToHostOS}
+              onBrowseCatalog={() => {
+                setActiveView('catalog');
+                setActiveCategory('all');
+                setComplexityFilter('all');
+                setSearchQuery('');
+              }}
             />
           ) : (
             <CatalogView
@@ -589,36 +1101,48 @@ export default function App() {
       <ScriptBuilderModal
         isOpen={isScriptModalOpen}
         selectedOS={selectedOS}
+        hostOS={hostOS}
         queuedTools={queuedTools}
         starterPacks={STARTER_PACKS}
         canNativeInstall={canNativeInstall}
         installJob={installJob}
         onClose={() => setIsScriptModalOpen(false)}
-        onSelectOS={setSelectedOS}
+        onSelectOS={handleRequestSelectOS}
+        onSwitchToHostOS={handleSwitchToHostOS}
         onRemoveFromQueue={(id) => setQueueIds((prev) => prev.filter((item) => item !== id))}
         onClearQueue={() => setQueueIds([])}
         onApplyStarterPack={(pack) => setQueueIds(pack.toolIds)}
-        onNativeInstallBatch={(ids) => requestNativeInstall(ids)}
+        onNativeInstallBatch={(ids) =>
+          requestNativeInstall(ids, { openDownloadsOnStart: ids.length > 1 })
+        }
+        onRequestScriptDownload={handleRequestScriptDownload}
+        onOpenDownloads={handleOpenDownloads}
         onCancelInstall={handleCancelNativeInstall}
       />
 
       <SystemCheckModal
         isOpen={isSystemCheckOpen}
         selectedOS={selectedOS}
+        hostOS={hostOS}
         tools={IT_TOOLS}
         installedIds={installedIds}
         installedVersions={installedVersions}
         lastScannedAt={lastScannedAt}
         isAutoScanning={isAutoScanning}
         onClose={() => setIsSystemCheckOpen(false)}
-        onSelectOS={setSelectedOS}
+        onSelectOS={handleRequestSelectOS}
+        onSwitchToHostOS={handleSwitchToHostOS}
+        onRequestScriptDownload={handleRequestSystemCheckScriptDownload}
         onRunNativeScan={triggerNativeScan}
         onApplyScanResult={({ installedIds: nextIds, versions, scannedAt, detectedOS }) => {
           setInstalledIds(nextIds);
           setInstalledVersions(versions);
           setLastScannedAt(scannedAt);
           if (detectedOS) {
-            setSelectedOS(detectedOS);
+            setHostOS(detectedOS);
+            if (!hasSavedOSPreferenceRef.current) {
+              setSelectedOS(detectedOS);
+            }
           }
         }}
         onToggleInstalled={(id) => setInstalledIds((prev) => toggleIdInList(prev, id))}
@@ -638,9 +1162,19 @@ export default function App() {
         isOpen={Boolean(pendingInstallToolIds && pendingInstallTools.length > 0)}
         tools={pendingInstallTools}
         selectedOS={selectedOS}
-        onCancel={() => setPendingInstallToolIds(null)}
+        hostOS={hostOS}
+        onCancel={() => {
+          pendingOpenDownloadsRef.current = false;
+          setPendingInstallToolIds(null);
+        }}
         onConfirm={handleConfirmNativeInstall}
         onOpenCompliance={() => setIsComplianceModalOpen(true)}
+      />
+
+      <OSMismatchConfirmModal
+        request={osMismatchRequest}
+        hostOS={hostOS}
+        onClose={() => setOsMismatchRequest(null)}
       />
 
       <ComplianceModal

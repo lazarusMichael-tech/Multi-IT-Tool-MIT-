@@ -2,13 +2,16 @@ use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use chrono::Utc;
+use regex::Regex;
 use serde::Serialize;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command as TokioCommand;
 use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 
 pub struct PlatformInstallSpec {
     pub bin: &'static str,
@@ -33,6 +36,12 @@ pub struct NativeInstallProgressEvent {
     pub message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_line: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phase: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transferred_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -508,15 +517,182 @@ fn missing_binary_hint(bin: &str, err: &std::io::Error) -> String {
     }
 }
 
+fn strip_terminal_sequences(raw: &str) -> String {
+    static OSC_RE: OnceLock<Regex> = OnceLock::new();
+    static CSI_RE: OnceLock<Regex> = OnceLock::new();
+
+    let no_nulls = raw.replace('\0', "");
+    let osc_re = OSC_RE.get_or_init(|| Regex::new(r"\x1B\][^\x07]*\x07").expect("valid OSC regex"));
+    let csi_re =
+        CSI_RE.get_or_init(|| Regex::new(r"\x1B\[[0-9;?]*[ -/]*[@-~]").expect("valid CSI regex"));
+
+    let without_osc = osc_re.replace_all(&no_nulls, "");
+    let without_csi = csi_re.replace_all(&without_osc, "");
+    without_csi.trim().to_string()
+}
+
+fn byte_unit_factor(unit: &str) -> f64 {
+    match unit.to_ascii_lowercase().as_str() {
+        "b" => 1.0,
+        "kb" => 1_000.0,
+        "kib" => 1_024.0,
+        "mb" => 1_000_000.0,
+        "mib" => 1_048_576.0,
+        "gb" => 1_000_000_000.0,
+        "gib" => 1_073_741_824.0,
+        _ => 1.0,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedOutputProgress {
+    clean_line: String,
+    progress: u8,
+    phase: &'static str,
+    transferred_text: Option<String>,
+    is_progress_only: bool,
+    has_real_download_metric: bool,
+}
+
+fn phase_status_message(phase: &'static str) -> &'static str {
+    match phase {
+        "preparing" => "กำลังเตรียมการติดตั้ง...",
+        "downloading" => "กำลังดาวน์โหลดไฟล์ติดตั้ง...",
+        "verifying" => "กำลังตรวจสอบความถูกต้องของไฟล์...",
+        "installing" => "กำลังติดตั้งลงเครื่อง...",
+        "completed" => "ติดตั้งเรียบร้อยแล้ว",
+        "failed" => "ติดตั้งไม่สำเร็จ",
+        "cancelled" => "ยกเลิกการติดตั้งแล้ว",
+        _ => "กำลังดำเนินการ...",
+    }
+}
+
+fn parse_installer_output_line(
+    raw: &str,
+    prev_progress: u8,
+    prev_phase: &'static str,
+) -> Option<ParsedOutputProgress> {
+    static BYTE_RATIO_RE: OnceLock<Regex> = OnceLock::new();
+    static PERCENT_RE: OnceLock<Regex> = OnceLock::new();
+    static BAR_ONLY_RE: OnceLock<Regex> = OnceLock::new();
+
+    let clean_line = strip_terminal_sequences(raw);
+    if clean_line.is_empty() || matches!(clean_line.as_str(), "-" | "\\" | "|" | "/") {
+        return None;
+    }
+
+    let byte_ratio_re = BYTE_RATIO_RE.get_or_init(|| {
+        Regex::new(r"(?i)(\d+(?:\.\d+)?)\s*(B|KB|KiB|MB|MiB|GB|GiB)\s*/\s*(\d+(?:\.\d+)?)\s*(B|KB|KiB|MB|MiB|GB|GiB)")
+            .expect("valid byte ratio regex")
+    });
+    let percent_re =
+        PERCENT_RE.get_or_init(|| Regex::new(r"(\d{1,3}(?:\.\d+)?)\s*%").expect("valid pct regex"));
+    let bar_only_re = BAR_ONLY_RE.get_or_init(|| {
+        Regex::new(r"^[\s#█░▒▓■□▪▫▬=><\-_|\\/\[\]().,:%0-9]+$").expect("valid bar regex")
+    });
+
+    let mut next_phase = prev_phase;
+    let mut candidate = prev_progress as f64;
+    let mut transferred_text = None;
+    let mut is_progress_only = false;
+    let mut has_real_download_metric = false;
+
+    if let Some(caps) = byte_ratio_re.captures(&clean_line) {
+        let cur_val = caps[1].parse::<f64>().unwrap_or(0.0);
+        let cur_unit = &caps[2];
+        let tot_val = caps[3].parse::<f64>().unwrap_or(0.0);
+        let tot_unit = &caps[4];
+        let total_bytes = tot_val * byte_unit_factor(tot_unit);
+
+        if total_bytes > 0.0 {
+            let ratio = ((cur_val * byte_unit_factor(cur_unit)) / total_bytes).clamp(0.0, 1.0);
+            candidate = 10.0 + ratio * 62.0;
+            next_phase = if matches!(prev_phase, "verifying" | "installing") {
+                prev_phase
+            } else {
+                "downloading"
+            };
+            transferred_text = Some(format!("{} {} / {} {}", &caps[1], cur_unit, &caps[3], tot_unit));
+            is_progress_only = true;
+            has_real_download_metric = true;
+        }
+    } else if let Some(caps) = percent_re.captures(&clean_line) {
+        let pct = caps[1].parse::<f64>().unwrap_or(-1.0);
+        if (0.0..=100.0).contains(&pct) {
+            let ratio = pct / 100.0;
+            if prev_phase == "installing" {
+                candidate = 75.0 + ratio * 21.0;
+                next_phase = "installing";
+            } else {
+                candidate = 10.0 + ratio * 62.0;
+                next_phase = if prev_phase == "verifying" {
+                    "verifying"
+                } else {
+                    "downloading"
+                };
+            }
+            has_real_download_metric = true;
+            let without_pct = percent_re.replace_all(&clean_line, "");
+            is_progress_only = bar_only_re.is_match(&clean_line) || without_pct.trim().len() <= 16;
+        }
+    }
+
+    let lower = clean_line.to_ascii_lowercase();
+    if lower.contains("successfully installed")
+        || lower.contains("already installed")
+        || lower.contains("was successfully installed")
+    {
+        candidate = candidate.max(98.0);
+        next_phase = "completed";
+    } else if lower.contains("starting package install")
+        || lower.contains("installing")
+        || lower.contains("pouring")
+        || lower.contains("moving app")
+        || lower.contains("linking")
+        || lower.contains("running installer")
+    {
+        candidate = candidate.max(82.0);
+        next_phase = "installing";
+    } else if lower.contains("verified installer hash")
+        || lower.contains("verifying")
+        || lower.contains("checksum")
+    {
+        candidate = candidate.max(74.0);
+        next_phase = "verifying";
+    } else if lower.contains("downloading ") || lower.contains("retrieving ") {
+        candidate = candidate.max(12.0);
+        if matches!(next_phase, "queued" | "preparing") {
+            next_phase = "downloading";
+        }
+    } else if lower.contains("found ") || lower.contains("fetching ") || lower.contains("checking ")
+    {
+        candidate = candidate.max(8.0);
+        if next_phase == "queued" {
+            next_phase = "preparing";
+        }
+    }
+
+    let clamped = (candidate.round() as u8).max(prev_progress).min(99);
+
+    Some(ParsedOutputProgress {
+        clean_line,
+        progress: clamped,
+        phase: next_phase,
+        transferred_text,
+        is_progress_only,
+        has_real_download_metric,
+    })
+}
+
 fn sanitize_log_line(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    let cleaned = strip_terminal_sequences(raw);
+    if cleaned.is_empty() {
         return None;
     }
-    if matches!(trimmed, "-" | "\\" | "|" | "/") {
+    if matches!(cleaned.as_str(), "-" | "\\" | "|" | "/") {
         return None;
     }
-    Some(trimmed.chars().take(180).collect::<String>())
+    Some(cleaned.chars().take(180).collect::<String>())
 }
 
 fn spawn_stream_reader<R>(mut reader: R, tx: mpsc::UnboundedSender<String>)
@@ -607,11 +783,20 @@ where
             status: "error",
             message: Some(error.clone()),
             log_line: None,
+            progress: Some(0),
+            phase: Some("failed"),
+            transferred_text: None,
         });
         return SingleInstallOutcome::Failed(error);
     };
 
     let cmd_preview = format!("{} {}", spec.bin, spec.args.join(" "));
+    let mut current_progress: u8 = 4;
+    let mut current_phase: &'static str = "preparing";
+    let mut last_transferred: Option<String> = None;
+    let mut saw_real_download_metric = false;
+    let mut last_update_at = Instant::now();
+
     on_progress(NativeInstallProgressEvent {
         job_id: job_id.to_string(),
         tool_id: tool_id.to_string(),
@@ -620,6 +805,9 @@ where
         status: "starting",
         message: Some(format!("กำลังเริ่มติดตั้ง ({cmd_preview})")),
         log_line: Some(format!("$ {cmd_preview}")),
+        progress: Some(current_progress),
+        phase: Some(current_phase),
+        transferred_text: None,
     });
 
     let mut cancel_rx = state.cancel_tx.subscribe();
@@ -640,6 +828,9 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
+                progress: Some(current_progress),
+                phase: Some("failed"),
+                transferred_text: last_transferred,
             });
             return SingleInstallOutcome::Failed(msg);
         }
@@ -658,6 +849,75 @@ where
     }
     drop(log_tx);
 
+    let mut heartbeat = tokio::time::interval(Duration::from_millis(1200));
+    // Consume initial immediate tick so nudges happen only during quiet phases.
+    heartbeat.tick().await;
+
+    let handle_output_line = |line: String,
+                                  current_progress: &mut u8,
+                                  current_phase: &mut &'static str,
+                                  last_transferred: &mut Option<String>,
+                                  saw_real_download_metric: &mut bool,
+                                  last_update_at: &mut Instant,
+                                  on_progress: &mut F| {
+        if let Some(parsed) =
+            parse_installer_output_line(&line, *current_progress, *current_phase)
+        {
+            let phase_changed = parsed.phase != *current_phase;
+            let progress_changed = parsed.progress != *current_progress;
+            let transferred_changed =
+                parsed.transferred_text.is_some() && parsed.transferred_text != *last_transferred;
+
+            *current_progress = parsed.progress;
+            *current_phase = parsed.phase;
+            if let Some(ref tx) = parsed.transferred_text {
+                *last_transferred = Some(tx.clone());
+            }
+            if parsed.has_real_download_metric {
+                *saw_real_download_metric = true;
+            }
+            *last_update_at = Instant::now();
+
+            if parsed.is_progress_only {
+                if progress_changed || phase_changed || transferred_changed {
+                    on_progress(NativeInstallProgressEvent {
+                        job_id: job_id.to_string(),
+                        tool_id: tool_id.to_string(),
+                        index,
+                        total,
+                        status: "running",
+                        message: if phase_changed {
+                            Some(phase_status_message(*current_phase).to_string())
+                        } else {
+                            None
+                        },
+                        log_line: None,
+                        progress: Some(*current_progress),
+                        phase: Some(*current_phase),
+                        transferred_text: last_transferred.clone(),
+                    });
+                }
+            } else {
+                on_progress(NativeInstallProgressEvent {
+                    job_id: job_id.to_string(),
+                    tool_id: tool_id.to_string(),
+                    index,
+                    total,
+                    status: "running",
+                    message: if phase_changed {
+                        Some(phase_status_message(*current_phase).to_string())
+                    } else {
+                        None
+                    },
+                    log_line: Some(parsed.clean_line),
+                    progress: Some(*current_progress),
+                    phase: Some(*current_phase),
+                    transferred_text: last_transferred.clone(),
+                });
+            }
+        }
+    };
+
     let mut cancelled_now = false;
     let exit_status = loop {
         tokio::select! {
@@ -669,32 +929,64 @@ where
             }
             maybe_line = log_rx.recv() => {
                 if let Some(line) = maybe_line {
-                    on_progress(NativeInstallProgressEvent {
-                        job_id: job_id.to_string(),
-                        tool_id: tool_id.to_string(),
-                        index,
-                        total,
-                        status: "running",
-                        message: None,
-                        log_line: Some(line),
-                    });
+                    handle_output_line(
+                        line,
+                        &mut current_progress,
+                        &mut current_phase,
+                        &mut last_transferred,
+                        &mut saw_real_download_metric,
+                        &mut last_update_at,
+                        on_progress,
+                    );
                 } else {
                     break child.wait().await;
+                }
+            }
+            _ = heartbeat.tick() => {
+                if last_update_at.elapsed() >= Duration::from_millis(2500) {
+                    let cap = match current_phase {
+                        "preparing" => 15,
+                        "downloading" => {
+                            if saw_real_download_metric {
+                                current_progress
+                            } else {
+                                68
+                            }
+                        }
+                        "verifying" => 78,
+                        "installing" => 95,
+                        _ => current_progress,
+                    };
+                    if current_progress < cap {
+                        current_progress = (current_progress + 1).min(cap);
+                        on_progress(NativeInstallProgressEvent {
+                            job_id: job_id.to_string(),
+                            tool_id: tool_id.to_string(),
+                            index,
+                            total,
+                            status: "running",
+                            message: None,
+                            log_line: None,
+                            progress: Some(current_progress),
+                            phase: Some(current_phase),
+                            transferred_text: last_transferred.clone(),
+                        });
+                    }
                 }
             }
         }
     };
 
     while let Ok(line) = log_rx.try_recv() {
-        on_progress(NativeInstallProgressEvent {
-            job_id: job_id.to_string(),
-            tool_id: tool_id.to_string(),
-            index,
-            total,
-            status: "running",
-            message: None,
-            log_line: Some(line),
-        });
+        handle_output_line(
+            line,
+            &mut current_progress,
+            &mut current_phase,
+            &mut last_transferred,
+            &mut saw_real_download_metric,
+            &mut last_update_at,
+            on_progress,
+        );
     }
 
     if let Ok(mut slot) = state.active_pid.lock() {
@@ -710,6 +1002,9 @@ where
             status: "cancelled",
             message: Some("ยกเลิกการติดตั้งแล้ว".to_string()),
             log_line: None,
+            progress: Some(current_progress),
+            phase: Some("cancelled"),
+            transferred_text: last_transferred,
         });
         return SingleInstallOutcome::Cancelled;
     }
@@ -724,6 +1019,9 @@ where
                 status: "success",
                 message: Some("ติดตั้งเรียบร้อยแล้ว".to_string()),
                 log_line: None,
+                progress: Some(100),
+                phase: Some("completed"),
+                transferred_text: last_transferred,
             });
             SingleInstallOutcome::Success
         }
@@ -741,6 +1039,9 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
+                progress: Some(current_progress),
+                phase: Some("failed"),
+                transferred_text: last_transferred,
             });
             SingleInstallOutcome::Failed(msg)
         }
@@ -754,6 +1055,9 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
+                progress: Some(current_progress),
+                phase: Some("failed"),
+                transferred_text: last_transferred,
             });
             SingleInstallOutcome::Failed(msg)
         }
@@ -897,5 +1201,64 @@ mod tests {
         assert_eq!(result.failed.len(), 1);
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].status, "error");
+    }
+
+    #[test]
+    fn parses_winget_ansi_byte_ratio_progress_lines() {
+        let line = "\x1B[32m████████████░░░░░░░░  42.5 MB / 98.4 MB\x1B[0m";
+        let parsed = parse_installer_output_line(line, 12, "downloading")
+            .expect("should parse winget byte ratio");
+        assert_eq!(parsed.phase, "downloading");
+        assert_eq!(parsed.transferred_text.as_deref(), Some("42.5 MB / 98.4 MB"));
+        assert!(parsed.is_progress_only);
+        assert!(parsed.has_real_download_metric);
+        assert_eq!(parsed.progress, 37);
+    }
+
+    #[test]
+    fn parses_brew_curl_and_wsl_utf16_percentage_lines() {
+        let curl_line = "############################################ 60.0%";
+        let curl_parsed = parse_installer_output_line(curl_line, 10, "downloading")
+            .expect("should parse curl percent");
+        assert_eq!(curl_parsed.phase, "downloading");
+        assert_eq!(curl_parsed.progress, 47);
+        assert!(curl_parsed.is_progress_only);
+        assert!(curl_parsed.has_real_download_metric);
+
+        let wsl_line = "4\05\0.\02\0%";
+        let wsl_parsed = parse_installer_output_line(wsl_line, 12, "downloading")
+            .expect("should parse WSL UTF-16 percent");
+        assert_eq!(wsl_parsed.phase, "downloading");
+        assert_eq!(wsl_parsed.progress, 38);
+        assert!(wsl_parsed.is_progress_only);
+    }
+
+    #[test]
+    fn parses_milestone_transitions_monotonically() {
+        let s1 = parse_installer_output_line("Found Microsoft Visual Studio Code", 4, "preparing")
+            .expect("found milestone");
+        assert_eq!(s1.phase, "preparing");
+        assert_eq!(s1.progress, 8);
+        assert!(!s1.is_progress_only);
+
+        let s2 = parse_installer_output_line("Downloading https://example.com/setup.exe", s1.progress, s1.phase)
+            .expect("downloading milestone");
+        assert_eq!(s2.phase, "downloading");
+        assert_eq!(s2.progress, 12);
+
+        let s3 = parse_installer_output_line("Successfully verified installer hash", s2.progress, s2.phase)
+            .expect("verifying milestone");
+        assert_eq!(s3.phase, "verifying");
+        assert_eq!(s3.progress, 74);
+
+        let s4 = parse_installer_output_line("Starting package install...", s3.progress, s3.phase)
+            .expect("installing milestone");
+        assert_eq!(s4.phase, "installing");
+        assert_eq!(s4.progress, 82);
+
+        let back = parse_installer_output_line("20.0%", s4.progress, s4.phase)
+            .expect("monotonic guard");
+        assert_eq!(back.progress, 82);
+        assert_eq!(back.phase, "installing");
     }
 }

@@ -1,13 +1,15 @@
 import { useEffect, useState } from 'react';
 import { AlertTriangle, ShieldCheck, Terminal, X, Zap } from 'lucide-react';
-import type { ITTool, PlatformOS } from '../types/toolkit';
+import type { DetectedHostOS, ITTool, PlatformOS } from '../types/toolkit';
 import { analyzeInstallConsent } from '../utils/compliance';
+import { getOSDisplayName } from '../utils/installProgress';
 import { ToolEmblem } from './ToolEmblem';
 
 interface InstallConsentModalProps {
   isOpen: boolean;
   tools: ITTool[];
   selectedOS: PlatformOS;
+  hostOS?: DetectedHostOS;
   onCancel: () => void;
   onConfirm: (toolIds: string[]) => void;
   onOpenCompliance: () => void;
@@ -17,6 +19,7 @@ export function InstallConsentModal({
   isOpen,
   tools,
   selectedOS,
+  hostOS,
   onCancel,
   onConfirm,
   onOpenCompliance,
@@ -109,9 +112,16 @@ export function InstallConsentModal({
 
           {/* OS Permission Transparency Notice */}
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200/90 dark:border-slate-800 space-y-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
-              <Terminal className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
-              <span>สิทธิ์ระบบปฏิบัติการและแหล่งที่มาของไฟล์</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                <Terminal className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span>สิทธิ์ระบบปฏิบัติการและแหล่งที่มาของไฟล์</span>
+              </div>
+              {hostOS && hostOS !== 'unknown' && (
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-800 border border-emerald-200/80 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-900/70">
+                  ติดตั้งลงบนเครื่อง: {getOSDisplayName(hostOS)}
+                </span>
+              )}
             </div>
             <ul className="space-y-1.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed list-disc pl-4">
               <li>

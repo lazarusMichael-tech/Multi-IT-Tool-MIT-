@@ -1,5 +1,46 @@
 export type PlatformOS = 'windows' | 'macos';
 
+export type DetectedHostOS = PlatformOS | 'linux' | 'unknown';
+
+export type InstallPhase =
+  | 'queued'
+  | 'preparing'
+  | 'downloading'
+  | 'verifying'
+  | 'installing'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface ToolInstallProgress {
+  toolId: string;
+  status: 'queued' | 'starting' | 'running' | 'success' | 'error' | 'cancelled';
+  phase: InstallPhase;
+  progress: number;
+  transferredText?: string;
+  message?: string;
+  error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  logs: string[];
+}
+
+export interface DownloadHistoryEntry {
+  id: string;
+  toolId: string;
+  title?: string;
+  subtitle?: string;
+  os: PlatformOS;
+  method: 'native-install' | 'manual-download' | 'script-download';
+  status: 'completed' | 'failed' | 'cancelled' | 'opened';
+  progress: number;
+  phase: InstallPhase;
+  message: string;
+  transferredText?: string;
+  timestamp: string;
+  logs?: string[];
+}
+
 export type InstallComplexity = 'easy' | 'moderate' | 'complex';
 
 export type ToolCategoryId =
@@ -194,6 +235,9 @@ export interface NativeInstallProgressEvent {
   status: 'starting' | 'running' | 'success' | 'error' | 'cancelled';
   message?: string;
   logLine?: string;
+  progress?: number;
+  phase?: InstallPhase;
+  transferredText?: string;
 }
 
 export interface NativeInstallBatchResult {
@@ -205,6 +249,7 @@ export interface NativeInstallBatchResult {
 }
 
 export interface InstallJobState {
+  jobId: string | null;
   isRunning: boolean;
   targetToolIds: string[];
   currentToolId: string | null;
@@ -212,8 +257,12 @@ export interface InstallJobState {
   total: number;
   completedIds: string[];
   failed: { toolId: string; error: string }[];
+  itemsByToolId: Record<string, ToolInstallProgress>;
+  overallProgress: number;
   statusMessage: string | null;
   logs: string[];
+  startedAt: string | null;
+  finishedAt: string | null;
   finished: boolean;
   cancelled: boolean;
 }

@@ -24,6 +24,7 @@ import {
 import { COMPLEXITY_META } from '../data/categories';
 import type { InstallJobState, ITTool, PlatformOS, ToolCommand } from '../types/toolkit';
 import { isCybersecurityTool } from '../utils/compliance';
+import { getInstallPhaseLabel } from '../utils/installProgress';
 import {
   canAutoInstallToolOnOS,
   filterCommands,
@@ -52,6 +53,8 @@ interface ToolDetailViewProps {
   onNativeInstallTool?: (toolId: string) => void;
   onCancelInstall?: () => void;
   onOpenCompliance?: () => void;
+  onRequestDownloadLink?: (tool: ITTool, os: PlatformOS) => void;
+  onOpenDownloads?: () => void;
 }
 
 const GROUP_LABELS: Record<'all' | ToolCommand['group'], string> = {
@@ -78,6 +81,8 @@ export function ToolDetailView({
   onNativeInstallTool,
   onCancelInstall,
   onOpenCompliance,
+  onRequestDownloadLink,
+  onOpenDownloads,
 }: ToolDetailViewProps) {
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const [commandQuery, setCommandQuery] = useState('');
@@ -89,6 +94,29 @@ export function ToolDetailView({
   const filteredCommands = filterCommands(tool.commands, commandQuery, commandGroup, selectedOS);
   const isSupportedOnSelectedOS = isToolSupportedOnOS(tool, selectedOS);
   const canAutoInstallCurrentOS = canAutoInstallToolOnOS(tool, selectedOS);
+  const toolProgress = installJob?.itemsByToolId?.[tool.id];
+  const isThisToolRunning =
+    Boolean(installJob?.isRunning) &&
+    (installJob?.currentToolId === tool.id ||
+      toolProgress?.status === 'starting' ||
+      toolProgress?.status === 'running');
+  const displayProgress =
+    toolProgress?.progress ??
+    (installJob?.completedIds.includes(tool.id) ? 100 : installJob?.overallProgress ?? 0);
+  const displayPhaseLabel = toolProgress
+    ? getInstallPhaseLabel(toolProgress.phase)
+    : installJob?.isRunning
+      ? 'กำลังดำเนินการติดตั้ง...'
+      : 'ดำเนินการเสร็จสิ้น';
+  const hasToolFailed = Boolean(
+    installJob?.failed.some((f) => f.toolId === tool.id) || toolProgress?.status === 'error'
+  );
+
+  const handleDownloadLinkClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!onRequestDownloadLink) return;
+    event.preventDefault();
+    onRequestDownloadLink(tool, selectedOS);
+  };
 
   const availableGroups: ('all' | ToolCommand['group'])[] = ['all'];
   if (tool.commands.some((c) => c.group === 'cli')) availableGroups.push('cli');
@@ -188,6 +216,7 @@ export function ToolDetailView({
                   href={platform.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={handleDownloadLinkClick}
                   className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap lg:text-right"
                 >
                   เปิดเว็บไซต์ทางการ
@@ -202,14 +231,14 @@ export function ToolDetailView({
                   onClick={() => onNativeInstallTool(tool.id)}
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-55 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                 >
-                  {installJob?.isRunning && installJob.currentToolId === tool.id ? (
+                  {isThisToolRunning ? (
                     <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
                   ) : (
                     <Zap className="w-4 h-4 shrink-0" />
                   )}
-                  <span>
-                    {installJob?.isRunning && installJob.currentToolId === tool.id
-                      ? 'กำลังติดตั้ง...'
+                  <span className={isThisToolRunning ? 'font-mono tabular-nums' : ''}>
+                    {isThisToolRunning
+                      ? `กำลังติดตั้ง... ${displayProgress}%`
                       : `ติดตั้งทันที (${selectedOS === 'windows' ? 'winget' : 'Homebrew'})`}
                   </span>
                 </button>
@@ -218,6 +247,7 @@ export function ToolDetailView({
                     href={platform.url}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={handleDownloadLinkClick}
                     className="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
                   >
                     ดาวน์โหลดตัวติดตั้งเอง
@@ -232,6 +262,7 @@ export function ToolDetailView({
                   href={platform.url}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={handleDownloadLinkClick}
                   className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                 >
                   <Download className="w-4 h-4 shrink-0" />
@@ -252,37 +283,83 @@ export function ToolDetailView({
           (installJob.isRunning || installJob.finished) && (
             <div
               data-testid="native-install-progress"
-              className="p-4 rounded-xl bg-slate-950 text-slate-100 border border-slate-800 space-y-2.5"
+              className="p-4 rounded-xl bg-slate-950 text-slate-100 border border-slate-800 space-y-3"
             >
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-medium min-w-0">
                   {installJob.isRunning ? (
                     <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" />
-                  ) : installJob.failed.some((f) => f.toolId === tool.id) ? (
+                  ) : hasToolFailed ? (
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                   ) : (
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   )}
                   <span className="truncate">
-                    {installJob.statusMessage ||
-                      (installJob.isRunning ? 'กำลังดำเนินการติดตั้ง...' : 'ดำเนินการเสร็จสิ้น')}
+                    {displayPhaseLabel}
+                    {toolProgress?.transferredText ? (
+                      <span className="font-mono tabular-nums text-slate-300">
+                        {' '}
+                        · {toolProgress.transferredText}
+                      </span>
+                    ) : null}
                   </span>
                 </div>
-                {installJob.isRunning && onCancelInstall && (
+
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span className="font-mono tabular-nums text-sm font-bold text-white">
+                    {displayProgress}%
+                  </span>
+                  {installJob.isRunning && onCancelInstall && (
+                    <button
+                      type="button"
+                      onClick={onCancelInstall}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-rose-600/20 text-rose-300 hover:bg-rose-600/30 border border-rose-500/40 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3" />
+                      <span>ยกเลิก</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ease-out ${
+                    !installJob.isRunning && !hasToolFailed
+                      ? 'bg-emerald-500'
+                      : hasToolFailed
+                        ? 'bg-rose-500'
+                        : 'bg-blue-500'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, displayProgress))}%` }}
+                />
+              </div>
+
+              {(toolProgress?.message || installJob.statusMessage) && (
+                <p className="text-[11px] text-slate-400 truncate">
+                  {toolProgress?.error ?? toolProgress?.message ?? installJob.statusMessage}
+                </p>
+              )}
+
+              {(toolProgress?.logs?.length ?? installJob.logs.length) > 0 && (
+                <pre className="max-h-28 overflow-auto font-mono text-[11px] text-slate-300 leading-relaxed whitespace-pre-wrap">
+                  {(toolProgress?.logs?.length ? toolProgress.logs : installJob.logs)
+                    .slice(-8)
+                    .join('\n')}
+                </pre>
+              )}
+
+              {onOpenDownloads && (
+                <div className="pt-1 flex justify-end">
                   <button
                     type="button"
-                    onClick={onCancelInstall}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-rose-600/20 text-rose-300 hover:bg-rose-600/30 border border-rose-500/40 whitespace-nowrap shrink-0 cursor-pointer"
+                    onClick={onOpenDownloads}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline cursor-pointer"
                   >
-                    <Square className="w-3 h-3" />
-                    <span>ยกเลิก</span>
+                    <span>ดูทั้งหมดในหน้าการดาวน์โหลด</span>
+                    <ArrowRight className="w-3 h-3" />
                   </button>
-                )}
-              </div>
-              {installJob.logs.length > 0 && (
-                <pre className="max-h-28 overflow-auto font-mono text-[11px] text-slate-300 leading-relaxed whitespace-pre-wrap">
-                  {installJob.logs.slice(-8).join('\n')}
-                </pre>
+                </div>
               )}
             </div>
           )}

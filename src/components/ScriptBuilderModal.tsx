@@ -1,5 +1,26 @@
-import { AlertTriangle, CheckCircle2, Download, Loader2, Square, Trash2, X, Zap } from 'lucide-react';
-import type { InstallJobState, ITTool, PlatformOS, StarterPack } from '../types/toolkit';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  Download,
+  Loader2,
+  Square,
+  Trash2,
+  X,
+  Zap,
+} from 'lucide-react';
+import type {
+  DetectedHostOS,
+  InstallJobState,
+  ITTool,
+  PlatformOS,
+  StarterPack,
+} from '../types/toolkit';
+import {
+  getInstallPhaseLabel,
+  getOSDisplayName,
+  isOSMismatched,
+} from '../utils/installProgress';
 import { canAutoInstallToolOnOS, generateInstallScript } from '../utils/toolkitLogic';
 import { CopyButton } from './CopyButton';
 import { PlatformIcon, ToolEmblem } from './ToolEmblem';
@@ -7,32 +28,44 @@ import { PlatformIcon, ToolEmblem } from './ToolEmblem';
 interface ScriptBuilderModalProps {
   isOpen: boolean;
   selectedOS: PlatformOS;
+  hostOS?: DetectedHostOS;
   queuedTools: ITTool[];
   starterPacks: StarterPack[];
   canNativeInstall?: boolean;
   installJob?: InstallJobState;
   onClose: () => void;
   onSelectOS: (os: PlatformOS) => void;
+  onSwitchToHostOS?: () => void;
   onRemoveFromQueue: (toolId: string) => void;
   onClearQueue: () => void;
   onApplyStarterPack: (pack: StarterPack) => void;
   onNativeInstallBatch?: (toolIds: string[]) => void;
+  onRequestScriptDownload?: (
+    script: { filename: string; shellLabel: string; content: string },
+    os: PlatformOS,
+    toolCount: number
+  ) => void;
+  onOpenDownloads?: () => void;
   onCancelInstall?: () => void;
 }
 
 export function ScriptBuilderModal({
   isOpen,
   selectedOS,
+  hostOS,
   queuedTools,
   starterPacks,
   canNativeInstall = false,
   installJob,
   onClose,
   onSelectOS,
+  onSwitchToHostOS,
   onRemoveFromQueue,
   onClearQueue,
   onApplyStarterPack,
   onNativeInstallBatch,
+  onRequestScriptDownload,
+  onOpenDownloads,
   onCancelInstall,
 }: ScriptBuilderModalProps) {
   if (!isOpen) return null;
@@ -41,8 +74,21 @@ export function ScriptBuilderModal({
   const autoInstallableTools = queuedTools.filter((tool) =>
     canAutoInstallToolOnOS(tool, selectedOS)
   );
+  const osMismatch = Boolean(hostOS && isOSMismatched(selectedOS, hostOS));
+  const hostLabel = hostOS ? getOSDisplayName(hostOS) : '';
+  const canSwitchHost = hostOS === 'windows' || hostOS === 'macos';
+  const currentToolProgress =
+    installJob?.currentToolId ? installJob.itemsByToolId?.[installJob.currentToolId] : undefined;
+  const currentToolName =
+    installJob?.currentToolId
+      ? queuedTools.find((t) => t.id === installJob.currentToolId)?.name ?? installJob.currentToolId
+      : null;
 
   const handleDownloadFile = () => {
+    if (onRequestScriptDownload) {
+      onRequestScriptDownload(script, selectedOS, queuedTools.length);
+      return;
+    }
     const blob = new Blob([script.content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -87,6 +133,27 @@ export function ScriptBuilderModal({
 
         {/* Modal Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
+          {osMismatch && hostOS && (
+            <div className="px-4 py-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950 dark:text-amber-200">
+              <span className="flex items-start sm:items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+                <span>
+                  สคริปต์นี้กำลังสร้างสำหรับ <strong>{getOSDisplayName(selectedOS)}</strong>{' '}
+                  ซึ่งไม่ตรงกับเครื่องปัจจุบันของคุณ (<strong>{hostLabel}</strong>)
+                </span>
+              </span>
+              {canSwitchHost && onSwitchToHostOS && (
+                <button
+                  type="button"
+                  onClick={onSwitchToHostOS}
+                  className="font-semibold text-amber-900 dark:text-amber-300 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  สลับเป็นโหมด {hostLabel}
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Controls Row: OS Switcher & Quick Starter Packs */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div
@@ -222,7 +289,7 @@ export function ScriptBuilderModal({
           {canNativeInstall && installJob && (installJob.isRunning || installJob.finished) && (
             <div
               data-testid="batch-install-progress"
-              className="p-4 rounded-xl bg-slate-950 text-slate-100 border border-slate-800 space-y-2.5"
+              className="p-4 rounded-xl bg-slate-950 text-slate-100 border border-slate-800 space-y-3"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-medium min-w-0">
@@ -243,21 +310,70 @@ export function ScriptBuilderModal({
                     </span>
                   )}
                 </div>
-                {installJob.isRunning && onCancelInstall && (
-                  <button
-                    type="button"
-                    onClick={onCancelInstall}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-rose-600/20 text-rose-300 hover:bg-rose-600/30 border border-rose-500/40 whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Square className="w-3 h-3" />
-                    <span>ยกเลิก</span>
-                  </button>
-                )}
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <span className="font-mono tabular-nums text-sm font-bold text-white">
+                    {installJob.overallProgress}%
+                  </span>
+                  {installJob.isRunning && onCancelInstall && (
+                    <button
+                      type="button"
+                      onClick={onCancelInstall}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md bg-rose-600/20 text-rose-300 hover:bg-rose-600/30 border border-rose-500/40 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3" />
+                      <span>ยกเลิก</span>
+                    </button>
+                  )}
+                </div>
               </div>
+
+              <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ease-out ${
+                    !installJob.isRunning && installJob.failed.length === 0
+                      ? 'bg-emerald-500'
+                      : !installJob.isRunning && installJob.failed.length > 0
+                        ? 'bg-amber-500'
+                        : 'bg-blue-500'
+                  }`}
+                  style={{ width: `${Math.max(0, Math.min(100, installJob.overallProgress))}%` }}
+                />
+              </div>
+
+              {currentToolName && currentToolProgress && (
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                  <span className="truncate">
+                    {currentToolName} · {getInstallPhaseLabel(currentToolProgress.phase)}
+                    {currentToolProgress.transferredText
+                      ? ` (${currentToolProgress.transferredText})`
+                      : ''}
+                  </span>
+                  <span className="font-mono tabular-nums shrink-0">
+                    {currentToolProgress.progress}%
+                  </span>
+                </div>
+              )}
+
               {installJob.logs.length > 0 && (
                 <pre className="max-h-32 overflow-auto font-mono text-[11px] text-slate-300 leading-relaxed whitespace-pre-wrap">
                   {installJob.logs.slice(-10).join('\n')}
                 </pre>
+              )}
+
+              {onOpenDownloads && (
+                <div className="pt-1 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenDownloads();
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline cursor-pointer"
+                  >
+                    <span>เปิดหน้าการดาวน์โหลด</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                </div>
               )}
             </div>
           )}

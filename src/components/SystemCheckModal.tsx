@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Circle,
   Download,
@@ -11,7 +12,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import type { ITTool, PlatformOS } from '../types/toolkit';
+import type { DetectedHostOS, ITTool, PlatformOS } from '../types/toolkit';
+import { getOSDisplayName, isOSMismatched } from '../utils/installProgress';
 import {
   generateSystemCheckScript,
   hasNativeDesktopScanner,
@@ -24,6 +26,7 @@ import { PlatformIcon, ToolEmblem } from './ToolEmblem';
 interface SystemCheckModalProps {
   isOpen: boolean;
   selectedOS: PlatformOS;
+  hostOS?: DetectedHostOS;
   tools: ITTool[];
   installedIds: string[];
   installedVersions: Record<string, string>;
@@ -31,6 +34,11 @@ interface SystemCheckModalProps {
   isAutoScanning?: boolean;
   onClose: () => void;
   onSelectOS: (os: PlatformOS) => void;
+  onSwitchToHostOS?: () => void;
+  onRequestScriptDownload?: (
+    script: { filename: string; shellLabel: string; content: string },
+    os: PlatformOS
+  ) => void;
   onRunNativeScan?: () => Promise<{ ok: boolean; count?: number; error?: string }>;
   onApplyScanResult: (payload: {
     installedIds: string[];
@@ -63,6 +71,7 @@ function formatScanTimestamp(iso: string | null): string | null {
 export function SystemCheckModal({
   isOpen,
   selectedOS,
+  hostOS,
   tools,
   installedIds,
   installedVersions,
@@ -70,6 +79,8 @@ export function SystemCheckModal({
   isAutoScanning = false,
   onClose,
   onSelectOS,
+  onSwitchToHostOS,
+  onRequestScriptDownload,
   onRunNativeScan,
   onApplyScanResult,
   onToggleInstalled,
@@ -112,8 +123,15 @@ export function SystemCheckModal({
 
   const isScanningNative = isAutoScanning || isScanningLocal;
   const formattedLastScan = formatScanTimestamp(lastScannedAt);
+  const osMismatch = Boolean(hostOS && isOSMismatched(selectedOS, hostOS));
+  const hostLabel = hostOS ? getOSDisplayName(hostOS) : '';
+  const canSwitchHost = hostOS === 'windows' || hostOS === 'macos';
 
   const handleDownloadScript = () => {
+    if (onRequestScriptDownload) {
+      onRequestScriptDownload(script, selectedOS);
+      return;
+    }
     const blob = new Blob([script.content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -302,6 +320,27 @@ export function SystemCheckModal({
 
           {activeTab === 'scan' ? (
             <div className="space-y-5">
+              {osMismatch && hostOS && (
+                <div className="px-4 py-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950 dark:text-amber-200">
+                  <span className="flex items-start sm:items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+                    <span>
+                      สคริปต์สแกนถูกเลือกเป็น <strong>{getOSDisplayName(selectedOS)}</strong>{' '}
+                      ซึ่งไม่ตรงกับเครื่องปัจจุบัน (<strong>{hostLabel}</strong>)
+                    </span>
+                  </span>
+                  {canSwitchHost && onSwitchToHostOS && (
+                    <button
+                      type="button"
+                      onClick={onSwitchToHostOS}
+                      className="font-semibold text-amber-900 dark:text-amber-300 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      สลับเป็นโหมด {hostLabel}
+                    </button>
+                  )}
+                </div>
+              )}
+
               {/* Top Controls: OS Switcher + Native Desktop Scan Action */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div
