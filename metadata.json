@@ -1,0 +1,6 @@
+{
+  "name": "Multi IT Tool (MIT)",
+  "description": "แอปรวมเครื่องมือสำหรับนักเรียน IT รวมโปรแกรมสำคัญ พร้อมดาวน์โหลด วิธีการใช้งาน และคำสั่งที่ใช้บ่อย รองรับทั้ง Windows และ macOS",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
