@@ -187,21 +187,19 @@ export function OSMismatchConfirmModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 flex flex-wrap items-center justify-end gap-2.5">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            ยกเลิก
-          </button>
-
+        <div
+          className={`px-6 py-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 grid gap-3 ${
+            request.mode !== 'native-install' && hasSupportedHostOS
+              ? 'grid-cols-1 sm:grid-cols-2'
+              : 'grid-cols-1'
+          }`}
+        >
           {request.mode !== 'native-install' && (
             <button
               type="button"
               data-testid="os-mismatch-confirm-btn"
               onClick={handleProceed}
-              className="px-4 py-2 text-xs font-semibold rounded-lg border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors whitespace-nowrap cursor-pointer"
+              className="w-full inline-flex items-center justify-center px-4 py-2.5 text-xs sm:text-[13px] font-semibold rounded-xl border border-amber-300 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors text-center cursor-pointer"
             >
               {request.mode === 'switch'
                 ? `ยืนยันเปลี่ยนเป็นโหมด ${targetLabel}`
@@ -214,7 +212,7 @@ export function OSMismatchConfirmModal({
               type="button"
               data-testid="os-mismatch-switch-host-btn"
               onClick={handlePrimaryRecommended}
-              className="px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap cursor-pointer"
+              className="w-full inline-flex items-center justify-center px-4 py-2.5 text-xs sm:text-[13px] font-semibold rounded-xl border border-transparent bg-blue-600 text-white hover:bg-blue-700 transition-colors text-center cursor-pointer"
             >
               {request.mode === 'switch'
                 ? `คงใช้โหมด ${hostLabel} (แนะนำ)`

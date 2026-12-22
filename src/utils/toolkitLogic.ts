@@ -114,11 +114,33 @@ export function filterCommands(
   });
 }
 
-export function generateInstallScript(tools: ITTool[], os: PlatformOS): {
+export function getUpgradeCliCommand(cliCommand: string): string {
+  const trimmed = cliCommand.trim();
+  if (trimmed.startsWith('winget install ')) {
+    return `winget upgrade ${trimmed.slice('winget install '.length)}`;
+  }
+  if (trimmed.startsWith('brew install ')) {
+    return `brew upgrade ${trimmed.slice('brew install '.length)}`;
+  }
+  if (trimmed.startsWith('wsl --install')) {
+    return 'wsl --update';
+  }
+  return trimmed;
+}
+
+export function generateInstallScript(
+  tools: ITTool[],
+  os: PlatformOS,
+  installedIds: string[] = [],
+  availableUpdateIds?: string[]
+): {
   filename: string;
   shellLabel: string;
   content: string;
 } {
+  const installedSet = new Set(installedIds);
+  const updateSet = availableUpdateIds ? new Set(availableUpdateIds) : null;
+
   if (os === 'windows') {
     const header = [
       '# Multi IT Tool (MIT) — Windows Batch Installer (PowerShell + winget)',
@@ -148,10 +170,19 @@ export function generateInstallScript(tools: ITTool[], os: PlatformOS): {
           '',
         ];
       }
-      const cmd = tool.downloads.windows.cliCommand;
+      const isInstalled = installedSet.has(tool.id);
+      if (isInstalled && updateSet && !updateSet.has(tool.id)) {
+        return [
+          `# ข้าม ${tool.name} (เป็นเวอร์ชันล่าสุดอยู่แล้ว)`,
+          '',
+        ];
+      }
+      const isUpdate = isInstalled && (!updateSet || updateSet.has(tool.id));
+      const rawCmd = tool.downloads.windows.cliCommand;
+      const cmd = isUpdate ? getUpgradeCliCommand(rawCmd) : rawCmd;
       const isWinget = cmd.startsWith('winget ');
       return [
-        `Write-Host "กำลังติดตั้ง ${tool.name}..." -ForegroundColor Cyan`,
+        `Write-Host "${isUpdate ? 'กำลังอัปเดต' : 'กำลังติดตั้ง'} ${tool.name}..." -ForegroundColor Cyan`,
         isWinget ? `${cmd} --accept-package-agreements --accept-source-agreements` : cmd,
         '',
       ];
@@ -203,9 +234,19 @@ export function generateInstallScript(tools: ITTool[], os: PlatformOS): {
         '',
       ];
     }
+    const isInstalled = installedSet.has(tool.id);
+    if (isInstalled && updateSet && !updateSet.has(tool.id)) {
+      return [
+        `# ข้าม ${tool.name} (เป็นเวอร์ชันล่าสุดอยู่แล้ว)`,
+        '',
+      ];
+    }
+    const isUpdate = isInstalled && (!updateSet || updateSet.has(tool.id));
+    const rawCmd = tool.downloads.macos.cliCommand;
+    const cmd = isUpdate ? getUpgradeCliCommand(rawCmd) : rawCmd;
     return [
-      `echo "กำลังติดตั้ง ${tool.name}..."`,
-      tool.downloads.macos.cliCommand,
+      `echo "${isUpdate ? 'กำลังอัปเดต' : 'กำลังติดตั้ง'} ${tool.name}..."`,
+      cmd,
       '',
     ];
   });

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   Loader2,
+  RefreshCw,
   Square,
   Trash2,
   X,
@@ -21,6 +22,7 @@ import {
   getOSDisplayName,
   isOSMismatched,
 } from '../utils/installProgress';
+import { isToolActiveOrQueuedInJob } from '../utils/installQueue';
 import { canAutoInstallToolOnOS, generateInstallScript } from '../utils/toolkitLogic';
 import { CopyButton } from './CopyButton';
 import { PlatformIcon, ToolEmblem } from './ToolEmblem';
@@ -30,6 +32,8 @@ interface ScriptBuilderModalProps {
   selectedOS: PlatformOS;
   hostOS?: DetectedHostOS;
   queuedTools: ITTool[];
+  installedIds?: string[];
+  availableUpdateIds?: string[];
   starterPacks: StarterPack[];
   canNativeInstall?: boolean;
   installJob?: InstallJobState;
@@ -54,6 +58,8 @@ export function ScriptBuilderModal({
   selectedOS,
   hostOS,
   queuedTools,
+  installedIds = [],
+  availableUpdateIds,
   starterPacks,
   canNativeInstall = false,
   installJob,
@@ -70,10 +76,24 @@ export function ScriptBuilderModal({
 }: ScriptBuilderModalProps) {
   if (!isOpen) return null;
 
-  const script = generateInstallScript(queuedTools, selectedOS);
+  const script = generateInstallScript(queuedTools, selectedOS, installedIds, availableUpdateIds);
   const autoInstallableTools = queuedTools.filter((tool) =>
     canAutoInstallToolOnOS(tool, selectedOS)
   );
+  const installedSet = new Set(installedIds);
+  const updateSet = availableUpdateIds ? new Set(availableUpdateIds) : null;
+  const actionableTools = autoInstallableTools.filter(
+    (tool) => !installedSet.has(tool.id) || (updateSet ? updateSet.has(tool.id) : true)
+  );
+  const enqueueableTools = actionableTools.filter(
+    (tool) => !(installJob && isToolActiveOrQueuedInJob(installJob, tool.id))
+  );
+  const installedAutoCount = actionableTools.filter((tool) =>
+    installedSet.has(tool.id)
+  ).length;
+  const allAutoUpdates =
+    actionableTools.length > 0 && installedAutoCount === actionableTools.length;
+  const hasAutoUpdates = installedAutoCount > 0;
   const osMismatch = Boolean(hostOS && isOSMismatched(selectedOS, hostOS));
   const hostLabel = hostOS ? getOSDisplayName(hostOS) : '';
   const canSwitchHost = hostOS === 'windows' || hostOS === 'macos';
@@ -230,36 +250,62 @@ export function ScriptBuilderModal({
                 </div>
               ) : (
                 <ul className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-50/50 dark:bg-slate-900/40">
-                  {queuedTools.map((tool) => (
-                    <li
-                      key={tool.id}
-                      className="px-3.5 py-2.5 flex items-center justify-between gap-2.5"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <ToolEmblem
-                          iconKey={tool.iconKey}
-                          accentColor={tool.accentColor}
-                          size="sm"
-                        />
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                            {tool.name}
-                          </p>
-                          <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                            {tool.downloads[selectedOS].packageManager}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveFromQueue(tool.id)}
-                        aria-label={`นำ ${tool.name} ออกจากคิว`}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-md cursor-pointer"
+                  {queuedTools.map((tool) => {
+                    const isInstalled = installedSet.has(tool.id);
+                    const hasUpdate = isInstalled && (!updateSet || updateSet.has(tool.id));
+                    const isUpToDate = isInstalled && Boolean(updateSet) && !hasUpdate;
+                    const inActiveJob = Boolean(
+                      installJob && isToolActiveOrQueuedInJob(installJob, tool.id)
+                    );
+                    const activeJobStatus = installJob?.itemsByToolId[tool.id]?.status;
+                    return (
+                      <li
+                        key={tool.id}
+                        className="px-3.5 py-2.5 flex items-center justify-between gap-2.5"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </li>
-                  ))}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ToolEmblem
+                            iconKey={tool.iconKey}
+                            accentColor={tool.accentColor}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                                {tool.name}
+                              </p>
+                              {inActiveJob ? (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300 text-[10px] font-semibold shrink-0">
+                                  {activeJobStatus === 'queued' ? 'รอคิว' : 'กำลังทำ'}
+                                </span>
+                              ) : hasUpdate ? (
+                                <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-semibold shrink-0">
+                                  อัปเดต
+                                </span>
+                              ) : isUpToDate ? (
+                                <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
+                                  ล่าสุดแล้ว
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                              {isUpToDate
+                                ? 'เป็นเวอร์ชันล่าสุดแล้ว'
+                                : `${tool.downloads[selectedOS].packageManager}${hasUpdate ? ' upgrade' : ''}`}
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveFromQueue(tool.id)}
+                          aria-label={`นำ ${tool.name} ออกจากคิว`}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-md cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -343,7 +389,8 @@ export function ScriptBuilderModal({
               {currentToolName && currentToolProgress && (
                 <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
                   <span className="truncate">
-                    {currentToolName} · {getInstallPhaseLabel(currentToolProgress.phase)}
+                    {currentToolName} ·{' '}
+                    {getInstallPhaseLabel(currentToolProgress.phase, currentToolProgress.action)}
                     {currentToolProgress.transferredText
                       ? ` (${currentToolProgress.transferredText})`
                       : ''}
@@ -413,19 +460,27 @@ export function ScriptBuilderModal({
               <button
                 type="button"
                 data-testid="native-batch-install-btn"
-                onClick={() => onNativeInstallBatch(autoInstallableTools.map((t) => t.id))}
-                disabled={autoInstallableTools.length === 0 || Boolean(installJob?.isRunning)}
+                onClick={() => onNativeInstallBatch(enqueueableTools.map((t) => t.id))}
+                disabled={enqueueableTools.length === 0}
                 className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
               >
-                {installJob?.isRunning ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {allAutoUpdates ? (
+                  <RefreshCw className="w-3.5 h-3.5" />
                 ) : (
                   <Zap className="w-3.5 h-3.5" />
                 )}
                 <span>
-                  {installJob?.isRunning
-                    ? 'กำลังติดตั้ง...'
-                    : `ติดตั้งทั้งหมดทันที (${autoInstallableTools.length})`}
+                  {actionableTools.length === 0
+                    ? 'ทุกโปรแกรมเป็นเวอร์ชันล่าสุดแล้ว'
+                    : enqueueableTools.length === 0
+                      ? 'ทุกรายการอยู่ในคิวแล้ว'
+                      : installJob?.isRunning
+                        ? `เพิ่มเข้าคิวทันที (${enqueueableTools.length})`
+                        : allAutoUpdates
+                          ? `อัปเดตทั้งหมดทันที (${enqueueableTools.length})`
+                          : hasAutoUpdates
+                            ? `ติดตั้ง / อัปเดตทั้งหมด (${enqueueableTools.length})`
+                            : `ติดตั้งทั้งหมดทันที (${enqueueableTools.length})`}
                 </span>
               </button>
             )}

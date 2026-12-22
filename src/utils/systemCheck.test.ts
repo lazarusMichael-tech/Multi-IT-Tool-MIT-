@@ -120,7 +120,7 @@ test('shouldTriggerFocusRescan respects cooldown window', () => {
   assert.equal(shouldTriggerFocusRescan(1000, 1000 + AUTO_RESCAN_COOLDOWN_MS), true);
 });
 
-test('Tauri Rust scanner covers all 63 catalog tools', () => {
+test('Tauri Rust scanner covers all 71 catalog tools', () => {
   const scannerRs = fs.readFileSync(path.join(repoRoot, 'src-tauri/src/scanner.rs'), 'utf8');
   const probeBlockMatch = scannerRs.match(/pub static TOOL_PROBES:[\s\S]*?\n\];/);
   assert.ok(probeBlockMatch, 'Could not locate TOOL_PROBES block in scanner.rs');
@@ -130,13 +130,13 @@ test('Tauri Rust scanner covers all 63 catalog tools', () => {
     (m) => m[1]
   );
 
-  assert.equal(rustProbeIds.length, 63);
+  assert.equal(rustProbeIds.length, 71);
   for (const tool of IT_TOOLS) {
     assert.ok(rustProbeIds.includes(tool.id), `Rust scanner missing probe for ${tool.id}`);
   }
 });
 
-test('Tauri Rust installer partitions all 54 installable and 9 manual tools without shell invocations', () => {
+test('Tauri Rust installer partitions all 61 installable and 10 manual tools without shell invocations', () => {
   const installerRs = fs.readFileSync(path.join(repoRoot, 'src-tauri/src/installer.rs'), 'utf8');
 
   const specsMatch = installerRs.match(/pub static INSTALL_SPECS:[\s\S]*?\n\];/);
@@ -153,8 +153,8 @@ test('Tauri Rust installer partitions all 54 installable and 9 manual tools with
     (m) => m[1]
   );
 
-  assert.equal(rustInstallIds.length, 54);
-  assert.equal(rustManualIds.length, 9);
+  assert.equal(rustInstallIds.length, 61);
+  assert.equal(rustManualIds.length, 10);
 
   for (const tool of IT_TOOLS) {
     if (tool.manualDownloadOnly) {

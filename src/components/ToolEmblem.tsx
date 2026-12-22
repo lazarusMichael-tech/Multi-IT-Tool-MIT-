@@ -37,6 +37,13 @@ import fedoraLogo from 'devicon/icons/fedora/fedora-original.svg';
 import archLinuxLogo from 'devicon/icons/archlinux/archlinux-original.svg';
 import riderLogo from 'devicon/icons/rider/rider-original.svg';
 import laravelLogo from 'devicon/icons/laravel/laravel-original.svg';
+import arduinoLogo from 'devicon/icons/arduino/arduino-original.svg';
+import mariadbLogo from 'devicon/icons/mariadb/mariadb-original.svg';
+import rustLogo from 'devicon/icons/rust/rust-original.svg';
+import rLogo from 'devicon/icons/r/r-original.svg';
+import rstudioLogo from 'devicon/icons/rstudio/rstudio-original.svg';
+import phpLogo from 'devicon/icons/php/php-original.svg';
+import bunLogo from 'devicon/icons/bun/bun-original.svg';
 
 import {
   siBruno,
@@ -51,6 +58,7 @@ import {
   siOllama,
   siTermius,
   siVirtualbox,
+  siVmware,
   siWireshark,
   siXampp,
 } from 'simple-icons';
@@ -126,6 +134,13 @@ const DEVICON_MAP: Partial<Record<ToolIconKey, string>> = {
   archlinux: archLinuxLogo,
   rider: riderLogo,
   laravel: laravelLogo,
+  arduino: arduinoLogo,
+  mariadb: mariadbLogo,
+  rust: rustLogo,
+  r: rLogo,
+  rstudio: rstudioLogo,
+  php: phpLogo,
+  bun: bunLogo,
 };
 
 const SIMPLE_ICON_MAP: Partial<
@@ -135,6 +150,7 @@ const SIMPLE_ICON_MAP: Partial<
   burpsuite: { path: siBurpsuite.path, hex: `#${siBurpsuite.hex}`, title: siBurpsuite.title },
   xampp: { path: siXampp.path, hex: `#${siXampp.hex}`, title: siXampp.title },
   virtualbox: { path: siVirtualbox.path, hex: `#${siVirtualbox.hex}`, title: siVirtualbox.title },
+  vmware: { path: siVmware.path, hex: `#${siVmware.hex}`, title: siVmware.title },
   kalilinux: { path: siKalilinux.path, hex: `#${siKalilinux.hex}`, title: siKalilinux.title },
   obsidian: { path: siObsidian.path, hex: `#${siObsidian.hex}`, title: siObsidian.title },
   ollama: { path: siOllama.path, hex: '#111827', title: siOllama.title },

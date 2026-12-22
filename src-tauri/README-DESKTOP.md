@@ -5,11 +5,13 @@
 โครงสร้างไฟล์ฝั่ง Desktop:
 - `src-tauri/Cargo.toml` — รายการ Rust crates ของแอป
 - `src-tauri/tauri.conf.json` — ตั้งค่าหน้าต่าง, CSP Security Policy และ Bundle Targets (`.exe` NSIS / `.dmg` / `.app`)
+- `src-tauri/windows/hooks.nsh` — NSIS Clean-Uninstall Hook สำหรับล้างแคช WebView2 (`%LOCALAPPDATA%\com.mit.multiittool`), `%APPDATA%\com.mit.multiittool` และ Registry key ของตัวติดตั้งให้สะอาดอัตโนมัติเมื่อถอนการติดตั้ง (ไม่ลบข้อมูลระหว่างอัปเดตเวอร์ชัน)
 - `src-tauri/capabilities/default.json` — สิทธิ์ขั้นต่ำ (Least-Privilege Capability) สำหรับหน้าต่างหลัก
 - `src-tauri/src/lib.rs` — จุดเริ่มต้น Tauri App, IPC Command Handlers และ Navigation Security Guard
 - `src-tauri/src/security.rs` — ตรวจสอบรหัสโปรแกรม (Regex Allowlist), ลิงก์ `https://` และต้นทาง WebView
-- `src-tauri/src/scanner.rs` — ระบบ Auto-Scan แบบขนาน (Async Concurrent) ครบทั้ง 52 โปรแกรม พร้อม `CREATE_NO_WINDOW` บน Windows
-- `src-tauri/src/installer.rs` — ระบบ One-Click Install ครบทั้ง 47 โปรแกรมติดตั้งอัตโนมัติ (และแยก 5 รายการ ISO/Portal เป็น Manual Download) รันตรงโดยไม่ผ่าน Shell
+- `src-tauri/src/scanner.rs` — ระบบ Auto-Scan แบบขนาน (Async Concurrent) ครบทั้ง 65 โปรแกรม พร้อม `CREATE_NO_WINDOW` บน Windows
+- `src-tauri/src/installer.rs` — ระบบ One-Click Install / Update (`winget` / `brew` / `wsl --update`) ครบทั้ง 56 โปรแกรมติดตั้งอัตโนมัติ (และแยก 9 รายการ ISO/Portal เป็น Manual Download) พร้อมระบบเช็กอัปเดตแบบอ่านอย่างเดียว (`mit_check_available_updates`) รันตรงโดยไม่ผ่าน Shell
+- `src-tauri/src/uninstaller.rs` — ระบบถอนการติดตั้งและล้างไฟล์ตกค้างอย่างปลอดภัย (Protected Tools & User Data Preservation) รันตรงโดยไม่ผ่าน Shell
 
 ---
 
@@ -110,5 +112,7 @@ shasum -a 256 src-tauri/target/release/bundle/dmg/*.dmg
 - **ปิด `withGlobalTauri` และ `dragDropEnabled`** ใน `tauri.conf.json` เพื่อลดพื้นที่การโจมตี
 - **Least-Privilege Capabilities (`src-tauri/capabilities/default.json`)** เปิดเฉพาะ `core:default` และไม่มีปลั๊กอิน `shell` หรือ `fs` ทั่วไปให้ฝั่งหน้าเว็บเรียกอิสระ
 - **Strict CSP** จำกัด `script-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'` และอนุญาต `connect-src 'self' ipc: http://ipc.localhost` เฉพาะ Tauri IPC
-- **Direct Process Execution (No Shell)** คำสั่งติดตั้งใน `src-tauri/src/installer.rs` ถูกล็อกด้วย Allowlist ทั้ง 47 โปรแกรม และเรียก `Command::new(bin).args(args)` โดยตรง ไม่ผ่าน `cmd /c` หรือ `sh -c`
+- **Direct Process Execution (No Shell)** คำสั่งติดตั้ง/อัปเดต/ถอนการติดตั้งใน `src-tauri/src/installer.rs` และ `src-tauri/src/uninstaller.rs` ถูกล็อกด้วย Allowlist ทั้ง 56 โปรแกรม (แยก 9 รายการ Manual ISO/Portal ออกจากการทำงานอัตโนมัติ) และเรียก `Command::new(bin).args(args)` โดยตรง ไม่ผ่าน `cmd /c`, `powershell` หรือ `sh -c`
+- **Single OS Process Mutual Exclusion** ใช้ `InstallerState.is_running` (`AtomicBool`) ฝั่ง Rust ร่วมกับคิว FIFO ฝั่งหน้าเว็บ เพื่อให้มีคำสั่งติดตั้ง/อัปเดต/ถอนการติดตั้งทำงานได้ทีละ 1 โปรเซสเท่านั้น
+- **Protected Uninstall & User Data Preservation** `uninstaller.rs` ป้องกันเครื่องมือสำคัญของระบบ (เช่น `windows-terminal`, `wsl-ubuntu`, `kali-linux` บน Windows และเครื่องมือ ISO/Portal ทั้ง 9 รายการ) รวมถึงไม่ลบข้อมูลผู้ใช้ (เช่น `.ssh`, `.gnupg`, `.gitconfig`, `Documents`, `Desktop`, `Downloads`, VM และฐานข้อมูล) โดยอัตโนมัติ
 - **External Link & Navigation Guard** บังคับเปิดเฉพาะลิงก์ `https://` ที่ไม่มี credentials ผ่านเบราว์เซอร์หลัก (`open::that_detached`) และบล็อกการนำทาง WebView ออกไปยังโดเมนภายนอก

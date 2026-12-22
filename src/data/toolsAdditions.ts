@@ -1468,4 +1468,1002 @@ export const ADDITIONAL_TOOLS: ITTool[] = [
       },
     ],
   },
+  {
+    id: 'arduino-ide',
+    name: 'Arduino IDE',
+    developer: 'Arduino SA',
+    category: 'code-ide',
+    categoryLabel: 'Code & IDE',
+    license: 'ฟรี / Open Source (AGPL-3.0)',
+    installComplexity: 'easy',
+    shortDesc: 'เครื่องมือเขียนโค้ด C/C++ คอมไพล์ และอัปโหลดลงบอร์ดไมโครคอนโทรลเลอร์ Arduino, ESP32 และ ESP8266 สำหรับงาน IoT',
+    overview:
+      'Arduino IDE 2.x เป็นโปรแกรมพัฒนาซอฟต์แวร์ฝังตัว (Embedded Systems) และโครงงาน IoT ที่มาพร้อมระบบเติมโค้ดอัตโนมัติ (Autocomplete), Board Manager, Library Manager และ Serial Monitor / Plotter แบบเรียลไทม์ รองรับทั้งบอร์ด Arduino Uno, Mega, Nano รวมถึงบอร์ด Wi-Fi ยอดนิยมอย่าง ESP32 และ ESP8266',
+    studentUseCases: [
+      'เขียนโค้ดควบคุมเซนเซอร์ รีเลย์ มอเตอร์ และจอ OLED สำหรับวิชา IoT และ Embedded Systems',
+      'เชื่อมต่อบอร์ด ESP32 / ESP8266 ส่งข้อมูลผ่าน Wi-Fi หรือ MQTT ขึ้นแดชบอร์ด',
+      'ดูค่าจากเซนเซอร์แบบเรียลไทม์ผ่าน Serial Monitor และกราฟ Serial Plotter',
+    ],
+    recommendedAddons: [
+      { name: 'ESP32 by Espressif Systems', detail: 'ติดตั้งผ่าน Boards Manager เพื่อเขียนโปรแกรมลงบอร์ด ESP32' },
+      { name: 'CH340 / CP210x USB Driver', detail: 'ไดรเวอร์พอร์ต USB-to-Serial สำหรับบอร์ดจีนหรือบอร์ด ESP32 ทั่วไป' },
+    ],
+    accentColor: '#00979D',
+    iconKey: 'arduino',
+    docsUrl: 'https://docs.arduino.cc/software/ide/',
+    downloads: {
+      windows: {
+        url: 'https://www.arduino.cc/en/software',
+        installerLabel: 'Windows Installer (64-bit)',
+        fileSize: '185 MB',
+        packageManager: 'winget',
+        cliCommand: 'winget install -e --id ArduinoSA.IDE.stable',
+        requirements: 'Windows 10/11 64-bit · พอร์ต USB สำหรับเชื่อมต่อบอร์ด',
+        architectureNote: 'Arduino IDE 2.x มาพร้อมเครื่องมือคอมไพล์และจัดการไลบรารีในตัว ไม่ต้องตั้งค่า PATH เพิ่ม',
+      },
+      macos: {
+        url: 'https://www.arduino.cc/en/software',
+        installerLabel: 'macOS DMG (Apple Silicon & Intel)',
+        fileSize: '195 MB',
+        packageManager: 'brew',
+        cliCommand: 'brew install --cask arduino-ide',
+        requirements: 'macOS 11+ · Apple Silicon & Intel',
+        architectureNote: 'รองรับทั้ง Apple Silicon และ Intel พร้อม Serial Monitor ในตัว',
+      },
+    },
+    detailedInstall: {
+      windows: {
+        estimatedTime: '3–5 นาที',
+        prerequisites: [
+          'เตรียมสาย USB Data (สายชาร์จอย่างเดียวจะมองไม่เห็นพอร์ต COM)',
+          'หากใช้บอร์ด ESP32 หรือบอร์ดโคลน อาจต้องติดตั้งไดรเวอร์ CH340 หรือ CP210x เพิ่ม',
+        ],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง Arduino IDE ผ่าน winget หรือตัวติดตั้งทางการ',
+            detail: 'รันคำสั่ง winget ด้านล่าง หรือดาวน์โหลดตัวติดตั้งจาก arduino.cc แล้วกดติดตั้งตามขั้นตอน',
+            command: 'winget install -e --id ArduinoSA.IDE.stable',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: เปิดแอปและอนุญาตการติดตั้งไดรเวอร์ USB',
+            detail: 'เมื่อเปิด Arduino IDE 2.x ครั้งแรก โปรแกรมจะดาวน์โหลด Arduino AVR Boards และไดรเวอร์ USB อัตโนมัติ ให้กดอนุญาตหาก Windows ถามสิทธิ์',
+          },
+          {
+            title: 'ขั้นตอนที่ 3: เสียบบอร์ดและเลือก Board + Port',
+            detail: 'เสียบบอร์ดผ่านสาย USB จากนั้นเลือกบอร์ดและพอร์ต (เช่น COM3) ที่ช่องเลือกบอร์ดด้านบน แล้วลองกดปุ่ม Upload กับตัวอย่าง Blink',
+            warning: 'หากไม่ขึ้นพอร์ต COM ใน Device Manager ให้เปลี่ยนสาย USB เป็นสายที่รองรับการส่งข้อมูล หรือลงไดรเวอร์ CH340/CP210x',
+          },
+        ],
+        troubleshooting: [
+          {
+            problem: 'อัปโหลดโค้ดไม่เข้า (Failed uploading / avrdude error)',
+            solution: 'ตรวจสอบว่าเลือก Board และ Port ตรงรุ่นแล้ว และไม่ได้เปิด Serial Monitor ค้างจากโปรแกรมอื่นอยู่ (สำหรับ ESP32 บางรุ่นให้กดปุ่ม BOOT ค้างตอนเริ่มอัปโหลด)',
+          },
+          {
+            problem: 'มองไม่เห็นพอร์ต COM เมื่อเสียบบอร์ด',
+            solution: 'เช็กสาย USB ว่าส่งข้อมูลได้จริง และตรวจสอบใน Device Manager ว่าต้องติดตั้งไดรเวอร์ CH340 หรือ CP2102 เพิ่มหรือไม่',
+          },
+        ],
+      },
+      macos: {
+        estimatedTime: '3–5 นาที',
+        prerequisites: ['ติดตั้ง Homebrew แล้ว (หรือดาวน์โหลดไฟล์ DMG จากเว็บทางการ)'],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง Arduino IDE ผ่าน Homebrew Cask',
+            detail: 'รันคำสั่งด้านล่างเพื่อติดตั้งลงโฟลเดอร์ Applications',
+            command: 'brew install --cask arduino-ide',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: เสียบบอร์ดและเลือกพอร์ต /dev/cu.usb*',
+            detail: 'เปิด Arduino IDE จาก Applications เสียบบอร์ดแล้วเลือกพอร์ตที่ขึ้นต้นด้วย /dev/cu.usbserial หรือ /dev/cu.usbmodem',
+          },
+        ],
+      },
+    },
+    guideSteps: [
+      {
+        title: 'ทดสอบไฟกระพริบ (Blink Sketch)',
+        description: 'ไปที่เมนู File > Examples > 01.Basics > Blink แล้วกด Verify (✓) และ Upload (→) เพื่อทดสอบว่าบอร์ดทำงานปกติ',
+      },
+      {
+        title: 'เพิ่มบอร์ด ESP32 ใน Boards Manager',
+        description: 'เปิด Settings (Ctrl + ,) ใส่ URL ของ Espressif ในช่อง Additional Boards Manager URLs แล้วค้นหา esp32 ในเมนู Boards Manager',
+        codeSnippet: {
+          windows: 'https://espressif.github.io/arduino-esp32/package_esp32_index.json',
+          macos: 'https://espressif.github.io/arduino-esp32/package_esp32_index.json',
+        },
+      },
+    ],
+    commands: [
+      {
+        id: 'arduino-verify',
+        label: 'ตรวจสอบและคอมไพล์โค้ด (Verify / Compile)',
+        description: 'เช็ก Syntax และคอมไพล์ Sketch ก่อนอัปโหลดลงบอร์ด',
+        group: 'shortcut',
+        command: { windows: 'Ctrl + R', macos: 'Cmd + R' },
+      },
+      {
+        id: 'arduino-upload',
+        label: 'อัปโหลดโค้ดลงบอร์ด (Upload)',
+        description: 'คอมไพล์และส่งเฟิร์มแวร์เข้าสู่บอร์ดไมโครคอนโทรลเลอร์ทันที',
+        group: 'shortcut',
+        command: { windows: 'Ctrl + U', macos: 'Cmd + U' },
+      },
+      {
+        id: 'arduino-serial',
+        label: 'เปิด Serial Monitor',
+        description: 'ดูข้อความ Serial.println() และส่งคำสั่งสื่อสารกับบอร์ดแบบเรียลไทม์',
+        group: 'shortcut',
+        command: { windows: 'Ctrl + Shift + M', macos: 'Cmd + Shift + M' },
+      },
+      {
+        id: 'arduino-format',
+        label: 'จัดหน้าโค้ดอัตโนมัติ (Auto Format)',
+        description: 'จัดย่อหน้าวงเล็บและโค้ด C/C++ ให้เป็นระเบียบอ่านง่าย',
+        group: 'shortcut',
+        command: { windows: 'Ctrl + T', macos: 'Cmd + T' },
+      },
+    ],
+  },
+  {
+    id: 'mariadb',
+    name: 'MariaDB Server',
+    developer: 'MariaDB Foundation',
+    category: 'database-devops',
+    categoryLabel: 'Database & Backend',
+    license: 'ฟรี / GPL v2 Open Source',
+    installComplexity: 'complex',
+    shortDesc: 'เซิร์ฟเวอร์ฐานข้อมูลเชิงสัมพันธ์ Open Source ที่เข้ากันได้กับ MySQL 100% ประสิทธิภาพสูง นิยมใช้ในงาน Web Backend และ Linux Server',
+    overview:
+      'MariaDB Server เป็นฐานข้อมูลเชิงสัมพันธ์ที่แยกพัฒนาต่อจาก MySQL โดยผู้สร้าง MySQL ดั้งเดิม เน้นความเป็น Open Source เต็มรูปแบบ ความเร็วในการคิวรี และความเข้ากันได้กับคำสั่ง SQL/ไดรเวอร์ของ MySQL สามารถใช้งานร่วมกับ DBeaver, HeidiSQL, PHP/Laravel, Node.js, Python และ Spring Boot ได้ทันที',
+    studentUseCases: [
+      'รันฐานข้อมูลจริงสำหรับวิชา Database Systems และโครงงาน Web Backend (พอร์ต 3306)',
+      'ใช้งานแทน MySQL บน Linux Server หรือคู่กับ DBeaver / HeidiSQL โดยไม่ติดข้อจำกัดไลเซนส์',
+      'ฝึกเขียน Stored Procedure, Trigger, Index Tuning และการสำรองข้อมูลด้วย mariadb-dump',
+    ],
+    recommendedAddons: [
+      { name: 'DBeaver Community', detail: 'โปรแกรม GUI จัดการฐานข้อมูล MariaDB พร้อม ER Diagram และ SQL Editor' },
+      { name: 'HeidiSQL (ติดมากับตัวติดตั้ง Windows)', detail: 'เครื่องมือจัดการ MariaDB แบบเบาที่มักมีตัวเลือกติดตั้งพร้อมกันบน Windows' },
+    ],
+    accentColor: '#003545',
+    iconKey: 'mariadb',
+    docsUrl: 'https://mariadb.com/kb/en/documentation/',
+    downloads: {
+      windows: {
+        url: 'https://mariadb.org/download/',
+        installerLabel: 'MariaDB MSI Installer (64-bit)',
+        fileSize: '95 MB',
+        packageManager: 'winget',
+        cliCommand: 'winget install -e --id MariaDB.Server',
+        requirements: 'Windows 10/11 64-bit · RAM 4 GB+',
+        architectureNote: 'ตัวติดตั้ง MSI จะสร้าง Windows Service (MariaDB) บนพอร์ต 3306 ให้พร้อมใช้งานหลังติดตั้ง',
+      },
+      macos: {
+        url: 'https://mariadb.org/download/',
+        installerLabel: 'Homebrew Formula',
+        fileSize: '120 MB',
+        packageManager: 'brew',
+        cliCommand: 'brew install mariadb',
+        requirements: 'macOS 13+ · Apple Silicon & Intel',
+        architectureNote: 'แนะนำติดตั้งผ่าน Homebrew เพื่อจัดการ Start/Stop Service ด้วย brew services ได้สะดวก',
+      },
+    },
+    detailedInstall: {
+      windows: {
+        estimatedTime: '5–8 นาที',
+        prerequisites: [
+          'ตรวจสอบว่าไม่ได้เปิด MySQL Server หรือ XAMPP MySQL ค้างอยู่ (เพื่อไม่ให้พอร์ต 3306 ชนกัน)',
+          'จดบันทึกรหัสผ่านบัญชี root ที่กำหนดระหว่างติดตั้งไว้ใช้งาน',
+        ],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง MariaDB Server ผ่าน winget หรือไฟล์ MSI',
+            detail: 'รันคำสั่ง winget ด้านล่าง หรือดาวน์โหลด MSI จาก mariadb.org แล้วกดติดตั้งเป็น Windows Service',
+            command: 'winget install -e --id MariaDB.Server',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: ตรวจสอบสถานะ Service และพอร์ต 3306',
+            detail: 'ตรวจสอบว่าบริการ MariaDB กำลังทำงานอยู่ หากมี MySQL ตัวอื่นใช้อยู่แล้วให้เปลี่ยนพอร์ตเป็น 3307 ในไฟล์ my.ini',
+            command: 'Get-Service *MariaDB*',
+            warning: 'หากติดตั้งพร้อม MySQL หรือ XAMPP ในเครื่องเดียวกัน อย่าเปิดใช้งานพอร์ต 3306 ซ้อนกัน',
+          },
+          {
+            title: 'ขั้นตอนที่ 3: เพิ่มโฟลเดอร์ bin เข้า PATH (หากต้องการเรียก mariadb จาก PowerShell)',
+            detail: 'เพิ่ม C:\\Program Files\\MariaDB <version>\\bin ลงใน Environment Variables > Path แล้วเปิด Terminal ใหม่',
+          },
+        ],
+        verifyCommand: 'mariadb --version',
+        verifyExpected: 'แสดงเลขเวอร์ชันของ MariaDB client เช่น mariadb from 11.x / 12.x',
+        troubleshooting: [
+          {
+            problem: 'Port 3306 ชนกับ XAMPP หรือ MySQL Server',
+            solution: 'ปิด MySQL ใน XAMPP หรือแก้ไขค่า port=3307 ในไฟล์ data/my.ini แล้วรีสตาร์ตบริการ MariaDB',
+          },
+          {
+            problem: 'พิมพ์ mariadb แล้วไม่พบคำสั่ง',
+            solution: 'เพิ่มโฟลเดอร์ C:\\Program Files\\MariaDB <version>\\bin เข้า System PATH แล้วเปิด PowerShell ใหม่',
+          },
+        ],
+      },
+      macos: {
+        estimatedTime: '4–6 นาที',
+        prerequisites: ['ติดตั้ง Homebrew แล้ว'],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง MariaDB ผ่าน Homebrew',
+            detail: 'รันคำสั่งด้านล่างเพื่อติดตั้ง MariaDB Server และเครื่องมือ CLI',
+            command: 'brew install mariadb',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: สั่งเริ่ม Service และตั้งค่าความปลอดภัยเบื้องต้น',
+            detail: 'เปิดให้ MariaDB ทำงานเบื้องหลังอัตโนมัติ และตั้งรหัสผ่าน root ด้วย mariadb-secure-installation',
+            command: 'brew services start mariadb && mariadb-secure-installation',
+          },
+        ],
+        verifyCommand: 'mariadb --version',
+        verifyExpected: 'แสดงเลขเวอร์ชันของ MariaDB client และสามารถล็อกอินด้วย mariadb -u root -p ได้',
+      },
+    },
+    guideSteps: [
+      {
+        title: 'เชื่อมต่อเข้า MariaDB Shell',
+        description: 'ล็อกอินเข้าใช้งานฐานข้อมูลด้วยบัญชี root จาก Terminal',
+        codeSnippet: {
+          windows: 'mariadb -u root -p',
+          macos: 'mariadb -u root -p',
+        },
+      },
+      {
+        title: 'สร้างฐานข้อมูลและบัญชีผู้ใช้สำหรับโปรเจกต์',
+        description: 'สร้างฐานข้อมูลด้วย utf8mb4 เพื่อรองรับภาษาไทยและอีโมจิอย่างสมบูรณ์',
+        codeSnippet: {
+          windows: "CREATE DATABASE app_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\nCREATE USER 'student'@'localhost' IDENTIFIED BY 'StrongPass123!';\nGRANT ALL PRIVILEGES ON app_db.* TO 'student'@'localhost';\nFLUSH PRIVILEGES;",
+          macos: "CREATE DATABASE app_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\nCREATE USER 'student'@'localhost' IDENTIFIED BY 'StrongPass123!';\nGRANT ALL PRIVILEGES ON app_db.* TO 'student'@'localhost';\nFLUSH PRIVILEGES;",
+        },
+      },
+    ],
+    commands: [
+      {
+        id: 'mariadb-login',
+        label: 'ล็อกอินเข้า MariaDB Shell',
+        description: 'เชื่อมต่อเซิร์ฟเวอร์ฐานข้อมูลด้วยบัญชี root',
+        group: 'cli',
+        command: { windows: 'mariadb -u root -p', macos: 'mariadb -u root -p' },
+      },
+      {
+        id: 'mariadb-dump',
+        label: 'สำรองฐานข้อมูลเป็นไฟล์ .sql',
+        description: 'ส่งออกโครงสร้างและข้อมูลทั้งหมดเพื่อส่งงานหรือแบ็กอัป',
+        group: 'cli',
+        command: {
+          windows: 'mariadb-dump -u root -p app_db > backup.sql',
+          macos: 'mariadb-dump -u root -p app_db > backup.sql',
+        },
+      },
+      {
+        id: 'mariadb-service',
+        label: 'ตรวจสอบสถานะ Service MariaDB',
+        description: 'ดูว่าเซิร์ฟเวอร์ MariaDB กำลังรันอยู่หรือไม่',
+        group: 'config',
+        command: {
+          windows: 'Get-Service *MariaDB*',
+          macos: 'brew services list | grep mariadb',
+        },
+      },
+    ],
+  },
+  {
+    id: 'vmware-workstation-pro',
+    name: 'VMware Workstation Pro',
+    developer: 'Broadcom (VMware)',
+    category: 'virtualization-linux',
+    categoryLabel: 'Virtualization & Linux',
+    license: 'ฟรี (ใช้ได้ทั้งส่วนตัว การศึกษา และเชิงพาณิชย์)',
+    installComplexity: 'complex',
+    supportedOS: ['windows'],
+    manualDownloadOnly: true,
+    shortDesc: 'โปรแกรมจำลองเครื่องเสมือน (Hypervisor) ระดับมืออาชีพบน Windows ประสิทธิภาพสูง รองรับ Snapshot, Clone และเครือข่ายแล็บหลายวง',
+    overview:
+      'VMware Workstation Pro เป็นซอฟต์แวร์ Virtualization ยอดนิยมสำหรับนักศึกษา IT และผู้ดูแลระบบ ใช้จำลอง Windows Server, Ubuntu, Kali Linux และเครือข่ายจำลองหลายเครื่องพร้อมกันได้อย่างเสถียรและลื่นไหล ปัจจุบัน Broadcom เปิดให้ใช้งานฟรีสำหรับทุกคนโดยไม่ต้องซื้อ License Key (ดาวน์โหลดผ่านบัญชี Broadcom Support Portal ฟรี)',
+    studentUseCases: [
+      'จำลอง Windows Server + Active Directory + Client หลายเครื่องเชื่อมกันในวง LAN Segment / Host-Only สำหรับวิชา System Administration',
+      'รัน Kali Linux, Ubuntu Server และเครื่องเป้าหมาย (Metasploitable) เพื่อทำแล็บ Cybersecurity พร้อมใช้ Snapshot ย้อนสถานะได้ทันที',
+      'โคลนเครื่องเสมือน (Linked Clone / Full Clone) เพื่อประหยัดเวลาและพื้นที่ดิสก์เมื่อต้องสร้างหลายโหนด (เช่น Kubernetes / Cluster Lab)',
+    ],
+    recommendedAddons: [
+      { name: 'VMware Tools / open-vm-tools', detail: 'ติดตั้งในเครื่อง VM เพื่อรองรับ Shared Clipboard, Drag & Drop และปรับขนาดหน้าจออัตโนมัติ' },
+      { name: 'บัญชี Broadcom Support Portal (ฟรี)', detail: 'ใช้สำหรับล็อกอินดาวน์โหลดตัวติดตั้งทางการจาก support.broadcom.com' },
+    ],
+    accentColor: '#607078',
+    iconKey: 'vmware',
+    docsUrl: 'https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion',
+    downloads: {
+      windows: {
+        url: 'https://support.broadcom.com/group/ecx/productdownloads?subfamily=VMware%20Workstation%20Pro',
+        installerLabel: 'Broadcom Support Portal (.exe 64-bit)',
+        fileSize: '~450 MB',
+        packageManager: 'winget',
+        cliCommand: 'Start-Process "https://support.broadcom.com/group/ecx/productdownloads?subfamily=VMware%20Workstation%20Pro"',
+        requirements: 'Windows 10/11 64-bit, เปิด BIOS VT-x/AMD-V, RAM แนะนำ 16 GB, พื้นที่ว่าง 30 GB+',
+        architectureNote: 'Broadcom ย้ายไฟล์ติดตั้งไปอยู่หลังระบบล็อกอิน Broadcom Support Portal (ฟรี ไม่ต้องใช้ License Key) จึงไม่สามารถติดตั้งอัตโนมัติผ่าน winget ได้',
+      },
+      macos: {
+        url: 'https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion',
+        installerLabel: 'รองรับเฉพาะ Windows/Linux (macOS ใช้ VMware Fusion Pro ฟรีแทน)',
+        fileSize: 'Windows Only',
+        packageManager: 'brew',
+        cliCommand: 'open "https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion"',
+        requirements: 'รองรับเฉพาะ Windows 10/11 (ฝั่ง macOS ใช้ VMware Fusion Pro)',
+        architectureNote: 'VMware Workstation Pro พัฒนาสำหรับ Windows และ Linux — ผู้ใช้ macOS สามารถดาวน์โหลด VMware Fusion Pro (ฟรีเช่นกัน) จากหน้า Broadcom หรือใช้ VirtualBox / UTM แทน',
+      },
+    },
+    detailedInstall: {
+      windows: {
+        estimatedTime: '15–20 นาที',
+        prerequisites: [
+          'เปิด Virtualization (Intel VT-x / AMD SVM) ใน BIOS',
+          'สมัครบัญชี Broadcom Support Portal ฟรีที่ support.broadcom.com',
+          'พื้นที่ว่างในดิสก์อย่างน้อย 30 GB สำหรับเก็บไฟล์เครื่องเสมือน (.vmdk)',
+        ],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: เข้าสู่ระบบ Broadcom Support Portal และดาวน์โหลดตัวติดตั้ง',
+            detail: 'เปิดหน้าดาวน์โหลด Broadcom Support Portal > ลงชื่อเข้าใช้ (หรือสมัครบัญชีฟรี) > เลือก VMware Workstation Pro for Windows > เลือกรุ่นล่าสุด ติ๊กยอมรับเงื่อนไข แล้วกดดาวน์โหลดไฟล์ .exe',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: ติดตั้ง VMware Workstation Pro ด้วยสิทธิ์ Administrator',
+            detail: 'ดับเบิลคลิกไฟล์ติดตั้ง .exe > กด Next > เลือกติ๊ก "Enhanced Keyboard Driver" (แนะนำหากใช้คีย์ลัดพิเศษใน VM) และ "Add VMware Workstation console tools into system PATH" จากนั้นกด Install แล้วรีสตาร์ตเครื่อง 1 ครั้ง',
+            warning: 'หากหน้าจอยืนยันไลเซนส์ปรากฏขึ้นในรุ่นเก่า ให้เลือก "Use VMware Workstation Pro for Personal Use" ส่วนรุ่นล่าสุดจาก Broadcom ใช้งานฟรีได้ทันทีโดยไม่ต้องกรอก Key',
+          },
+          {
+            title: 'ขั้นตอนที่ 3: สร้างเครื่อง VM และติดตั้ง VMware Tools / open-vm-tools',
+            detail: 'กด Create a New Virtual Machine > เลือกไฟล์ ISO > กำหนด RAM/CPU และขนาดดิสก์ หลังลง OS เสร็จให้กดเมนู VM > Install VMware Tools (หรือรัน sudo apt install -y open-vm-tools-desktop สำหรับ Ubuntu/Kali) เพื่อคัดลอกข้อความและย่อขยายหน้าจอได้ลื่นไหล',
+          },
+        ],
+        verifyCommand: '"C:\\Program Files (x86)\\VMware\\VMware Workstation\\vmrun.exe" list',
+        verifyExpected: 'แสดง Total running VMs: 0 (หรือรายชื่อไฟล์ .vmx ที่กำลังเปิดอยู่)',
+        troubleshooting: [
+          {
+            problem: 'เปิด VM แล้วขึ้น "Virtualized Intel VT-x/EPT is not supported" หรือทำงานช้าผิดปกติ',
+            solution: 'ตรวจสอบว่าเปิด VT-x / AMD SVM ใน BIOS แล้ว และตรวจสอบ Windows Features > เปิด Windows Hypervisor Platform หรือปิด Memory Integrity ใน Windows Security หากชนกับ Nested Virtualization',
+          },
+          {
+            problem: 'หน้า Broadcom Support Portal กดดาวน์โหลดไม่ได้ (ปุ่มเป็นสีเทา)',
+            solution: 'คลิกที่บรรทัด "I agree to the Terms and Conditions" ให้เปิดอ่านและกดยอมรับก่อน ปุ่มดาวน์โหลด (รูปก้อนเมฆ) จึงจะกดได้',
+          },
+        ],
+      },
+      macos: {
+        estimatedTime: '—',
+        prerequisites: ['VMware Workstation Pro รองรับเฉพาะ Windows และ Linux'],
+        steps: [
+          {
+            title: 'คำแนะนำสำหรับผู้ใช้ macOS',
+            detail: 'VMware Workstation Pro ไม่มีเวอร์ชันสำหรับ macOS — ผู้ใช้ Mac (ทั้ง Apple Silicon และ Intel) สามารถดาวน์โหลด VMware Fusion Pro ได้ฟรีจากหน้าเว็บเดียวกันของ Broadcom หรือเลือกใช้ VirtualBox / UTM ที่อยู่ในแค็ตตาล็อกแทน',
+          },
+        ],
+      },
+    },
+    guideSteps: [
+      {
+        title: 'เลือกโหมดเครือข่าย (Virtual Network Editor) ให้เหมาะกับห้องแล็บ',
+        description: 'NAT = ออกเน็ตผ่านเครื่องหลักได้ทันที | Bridged = รับ IP จากเราเตอร์จริงเหมือนอีกเครื่องในวง LAN | Host-Only / LAN Segment = สร้างวงเครือข่ายปิดสำหรับเชื่อมหลาย VM ทำแล็บ Server และ Cybersecurity อย่างปลอดภัย',
+      },
+      {
+        title: 'ใช้ Snapshot และ Linked Clone ก่อนทดลองแก้ค่าระบบสำคัญ',
+        description: 'กด VM > Snapshot > Take Snapshot ก่อนเริ่มแล็บทุกครั้ง หากตั้งค่าผิดพลาดสามารถกด Revert กลับมาจุดเดิมได้ภายในไม่กี่วินาที',
+      },
+    ],
+    commands: [
+      {
+        id: 'vmw-list',
+        label: 'ดูรายชื่อ VM ที่กำลังเปิดทำงานอยู่ (vmrun)',
+        description: 'ตรวจสอบพาธไฟล์ .vmx ของเครื่องเสมือนที่รันอยู่ในปัจจุบัน',
+        group: 'cli',
+        command: {
+          windows: '"C:\\Program Files (x86)\\VMware\\VMware Workstation\\vmrun.exe" list',
+          macos: 'เฉพาะ Windows (macOS ใช้ vmrun ของ VMware Fusion)',
+        },
+      },
+      {
+        id: 'vmw-start-nogui',
+        label: 'เปิดเครื่อง VM แบบไม่แสดงหน้าต่าง (Headless)',
+        description: 'รัน Linux Server VM อยู่เบื้องหลังเพื่อประหยัด RAM และต่อผ่าน SSH แทน',
+        group: 'cli',
+        command: {
+          windows: '"C:\\Program Files (x86)\\VMware\\VMware Workstation\\vmrun.exe" -T ws start "C:\\VMs\\Ubuntu\\Ubuntu.vmx" nogui',
+          macos: 'เฉพาะ Windows (macOS ใช้ vmrun -T fusion)',
+        },
+      },
+      {
+        id: 'vmw-snapshot',
+        label: 'สร้าง Snapshot ของเครื่อง VM ผ่าน CLI',
+        description: 'บันทึกจุดเซฟก่อนทำการทดลองหรืออัปเดตระบบในเครื่องจำลอง',
+        group: 'cli',
+        command: {
+          windows: '"C:\\Program Files (x86)\\VMware\\VMware Workstation\\vmrun.exe" -T ws snapshot "C:\\VMs\\Ubuntu\\Ubuntu.vmx" before-lab',
+          macos: 'เฉพาะ Windows (macOS ใช้ vmrun -T fusion)',
+        },
+      },
+      {
+        id: 'vmw-ungrab',
+        label: 'ปลดเมาส์และคีย์บอร์ดออกจากหน้าต่าง VM',
+        description: 'ดึงเคอร์เซอร์กลับมายังหน้าจอ Windows หลักทันที',
+        group: 'shortcut',
+        command: {
+          windows: 'Ctrl + Alt',
+          macos: 'Ctrl + Cmd (บน VMware Fusion)',
+        },
+      },
+    ],
+  },
+  {
+    id: 'rust',
+    name: 'Rust (rustup & Cargo)',
+    developer: 'Rust Foundation',
+    category: 'web-runtime',
+    categoryLabel: 'Web, Mobile & Languages',
+    license: 'ฟรี / MIT & Apache-2.0 Open Source',
+    installComplexity: 'moderate',
+    shortDesc: 'ภาษา Systems Programming สมัยใหม่ที่เร็วระดับ C/C++ และปลอดภัยเรื่องหน่วยความจำ พร้อมตัวจัดการแพ็กเกจ Cargo',
+    overview:
+      'Rust เป็นภาษาที่เน้นประสิทธิภาพสูงและความปลอดภัยของหน่วยความจำ (Memory Safety) โดยไม่ใช้ Garbage Collector มาพร้อมเครื่องมือครบชุดอย่าง rustc (คอมไพเลอร์), Cargo (จัดการแพ็กเกจและบิลด์) และ rustup (สลับเวอร์ชัน) นิยมใช้สร้าง Backend API, CLI, WebAssembly และ Desktop App (เช่น Tauri)',
+    studentUseCases: [
+      'เรียนแนวคิด Ownership, Borrowing และ Systems Programming แทนหรือคู่กับ C/C++',
+      'สร้าง Desktop App น้ำหนักเบาด้วย Tauri v2, เครื่องมือ CLI หรือ WebAssembly (Wasm)',
+      'พัฒนา Backend API ประสิทธิภาพสูงด้วย Axum หรือ Actix Web',
+    ],
+    recommendedAddons: [
+      { name: 'rust-analyzer (VS Code)', detail: 'ส่วนขยายทางการสำหรับเติมโค้ด ตรวจ Type และแจ้งเตือน Error แบบเรียลไทม์' },
+      { name: 'Visual Studio C++ Build Tools (Windows)', detail: 'จำเป็นสำหรับ MSVC Linker เวลาคอมไพล์โปรแกรม Rust บน Windows' },
+    ],
+    accentColor: '#CE422B',
+    iconKey: 'rust',
+    docsUrl: 'https://doc.rust-lang.org/book/',
+    downloads: {
+      windows: {
+        url: 'https://www.rust-lang.org/tools/install',
+        installerLabel: 'rustup-init.exe (64-bit)',
+        fileSize: '12 MB (ตัวติดตั้ง + โหลด Toolchain)',
+        packageManager: 'winget',
+        cliCommand: 'winget install -e --id Rustlang.Rustup',
+        requirements: 'Windows 10/11 64-bit · Visual Studio C++ Build Tools (MSVC)',
+        architectureNote: 'หลังติดตั้ง rustup จะดาวน์โหลด rustc และ cargo ไว้ใน %USERPROFILE%\\.cargo\\bin อัตโนมัติ',
+      },
+      macos: {
+        url: 'https://www.rust-lang.org/tools/install',
+        installerLabel: 'Homebrew Rust Toolchain / rustup',
+        fileSize: '210 MB',
+        packageManager: 'brew',
+        cliCommand: 'brew install rust',
+        requirements: 'macOS 12+ · Apple Silicon & Intel · Xcode Command Line Tools',
+        architectureNote: 'ติดตั้งผ่าน brew install rust จะได้ทั้ง rustc และ cargo พร้อมใช้งานใน PATH ทันที',
+      },
+    },
+    detailedInstall: {
+      windows: {
+        estimatedTime: '6–10 นาที',
+        prerequisites: [
+          'ติดตั้ง Visual Studio C++ Build Tools (Workload: Desktop development with C++) เพื่อให้มี MSVC Linker',
+        ],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง Rustup ผ่าน winget',
+            detail: 'รันคำสั่ง winget ด้านล่างแล้วเลือกค่าเริ่มต้น (Standard Installation) เพื่อติดตั้ง toolchain รุ่น stable',
+            command: 'winget install -e --id Rustlang.Rustup',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: เปิด PowerShell ใหม่และตรวจสอบคอมไพเลอร์',
+            detail: 'ปิดแล้วเปิด Terminal ใหม่เพื่อให้ PATH ชี้ไปที่ %USERPROFILE%\\.cargo\\bin จากนั้นเช็กเวอร์ชัน rustc และ cargo',
+            command: 'rustc --version && cargo --version',
+            warning: 'หากคอมไพล์แล้วฟ้อง "linker link.exe not found" ให้ติดตั้ง Visual Studio 2022 Build Tools (Desktop development with C++) เพิ่มเติม',
+          },
+        ],
+        verifyCommand: 'rustc --version && cargo --version',
+        verifyExpected: 'แสดง rustc 1.xx.x และ cargo 1.xx.x',
+        troubleshooting: [
+          {
+            problem: 'cargo build ฟ้อง error: linker `link.exe` not found',
+            solution: 'ติดตั้ง Visual Studio Build Tools พร้อมเลือก Workload "Desktop development with C++" แล้วเปิด Terminal ใหม่',
+            command: 'winget install -e --id Microsoft.VisualStudio.2022.BuildTools',
+          },
+        ],
+      },
+      macos: {
+        estimatedTime: '4–6 นาที',
+        prerequisites: ['ติดตั้ง Xcode Command Line Tools (xcode-select --install) และ Homebrew แล้ว'],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง Rust และ Cargo ผ่าน Homebrew',
+            detail: 'รันคำสั่งด้านล่างเพื่อติดตั้ง rustc และ cargo ลงใน PATH โดยตรง',
+            command: 'brew install rust',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: ตรวจสอบเวอร์ชัน',
+            detail: 'เปิด Terminal ใหม่แล้วยืนยันคำสั่ง rustc และ cargo',
+            command: 'rustc --version && cargo --version',
+          },
+        ],
+        verifyCommand: 'rustc --version && cargo --version',
+        verifyExpected: 'แสดง rustc 1.xx.x และ cargo 1.xx.x',
+      },
+    },
+    guideSteps: [
+      {
+        title: 'สร้างและรันโปรเจกต์ Rust แรกด้วย Cargo',
+        description: 'ใช้ cargo new เพื่อสร้างโครงสร้างโปรเจกต์พร้อมไฟล์ Cargo.toml และ src/main.rs แล้วสั่งรันได้ทันที',
+        codeSnippet: {
+          windows: 'cargo new hello_rust && cd hello_rust && cargo run',
+          macos: 'cargo new hello_rust && cd hello_rust && cargo run',
+        },
+      },
+    ],
+    commands: [
+      {
+        id: 'rust-new',
+        label: 'สร้างโปรเจกต์ Rust ใหม่',
+        description: 'สร้างโฟลเดอร์โปรเจกต์พร้อมไฟล์ Cargo.toml',
+        group: 'cli',
+        command: { windows: 'cargo new my_app', macos: 'cargo new my_app' },
+      },
+      {
+        id: 'rust-run',
+        label: 'คอมไพล์และรันโปรเจกต์',
+        description: 'บิลด์และรันโค้ดในโหมด Debug ทันที',
+        group: 'cli',
+        command: { windows: 'cargo run', macos: 'cargo run' },
+      },
+      {
+        id: 'rust-test',
+        label: 'รัน Unit Tests ทั้งโปรเจกต์',
+        description: 'ทดสอบฟังก์ชัน #[test] ทั้งหมดในโปรเจกต์',
+        group: 'cli',
+        command: { windows: 'cargo test', macos: 'cargo test' },
+      },
+      {
+        id: 'rust-clippy',
+        label: 'ตรวจคุณภาพโค้ดและคำแนะนำ (Clippy)',
+        description: 'ให้ Rust Linter ช่วยแนะนำจุดปรับปรุงโค้ด',
+        group: 'cli',
+        command: { windows: 'cargo clippy', macos: 'cargo clippy' },
+      },
+    ],
+  },
+  {
+    id: 'r-lang',
+    name: 'R (Statistical Computing)',
+    developer: 'The R Foundation',
+    category: 'data-ai',
+    categoryLabel: 'Data Science & AI',
+    license: 'ฟรี / GPL Open Source',
+    installComplexity: 'easy',
+    shortDesc: 'ภาษาและ Runtime มาตรฐานสำหรับวิชาสถิติ การวิเคราะห์ข้อมูล และพล็อตกราฟ (จำเป็นต้องติดตั้งก่อนใช้ RStudio)',
+    overview:
+      'R คือภาษาโปรแกรมและสภาพแวดล้อมเฉพาะทางด้านสถิติศาสตร์และวิทยาการข้อมูล (Data Science) มีแพ็กเกจวิเคราะห์ข้อมูลอย่าง tidyverse, ggplot2 และ dplyr ครบครัน เหมาะสำหรับวิชา Probability & Statistics, Data Analytics และงานวิจัย โดยต้องติดตั้งตัวภาษา R ก่อนจึงจะเปิดใช้งานร่วมกับ RStudio Desktop ได้',
+    studentUseCases: [
+      'คำนวณสถิติเชิงพรรณนา ทดสอบสมมติฐาน (t-test, ANOVA, Regression) ในวิชา Statistics for IT',
+      'ทำความสะอาดข้อมูลและสร้างกราฟคุณภาพสูงด้วยแพ็กเกจ tidyverse และ ggplot2',
+      'เป็น Runtime หลักเบื้องหลังสำหรับโปรแกรม RStudio Desktop',
+    ],
+    recommendedAddons: [
+      { name: 'RStudio Desktop', detail: 'IDE ยอดนิยมสำหรับเขียนโค้ด R ดูตารางข้อมูล และแสดงกราฟ (ติดตั้งแยกได้ในหมวดนี้)' },
+      { name: 'tidyverse (CRAN Package)', detail: 'ชุดแพ็กเกจมาตรฐานรวม ggplot2, dplyr และ tidyr สำหรับวิเคราะห์ข้อมูล' },
+    ],
+    accentColor: '#276DC3',
+    iconKey: 'r',
+    docsUrl: 'https://cran.r-project.org/manuals.html',
+    downloads: {
+      windows: {
+        url: 'https://cran.r-project.org/bin/windows/base/',
+        installerLabel: 'R for Windows Installer (.exe)',
+        fileSize: '85 MB',
+        packageManager: 'winget',
+        cliCommand: 'winget install -e --id RProject.R',
+        requirements: 'Windows 10/11 64-bit',
+        architectureNote: 'ติดตั้งไว้ที่ C:\\Program Files\\R\\R-4.x.x และ RStudio จะตรวจพบอัตโนมัติ',
+      },
+      macos: {
+        url: 'https://cran.r-project.org/bin/macosx/',
+        installerLabel: 'Homebrew R / CRAN macOS (.pkg)',
+        fileSize: '95 MB',
+        packageManager: 'brew',
+        cliCommand: 'brew install r',
+        requirements: 'macOS 12+ · Apple Silicon & Intel',
+        architectureNote: 'ติดตั้งผ่าน Homebrew เพื่อเรียกใช้ R และ Rscript จาก Terminal และเชื่อมกับ RStudio ได้ทันที',
+      },
+    },
+    detailedInstall: {
+      windows: {
+        estimatedTime: '3–5 นาที',
+        prerequisites: ['ควรติดตั้ง R ตัวนี้ให้เสร็จก่อนติดตั้ง RStudio Desktop'],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง R ผ่าน winget หรือ CRAN',
+            detail: 'รันคำสั่ง winget ด้านล่างหรือดาวน์โหลดไฟล์ .exe จาก cran.r-project.org แล้วกดติดตั้งตามค่าเริ่มต้น',
+            command: 'winget install -e --id RProject.R',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: ติดตั้ง RStudio Desktop เพิ่มเติม (แนะนำ)',
+            detail: 'หลังติดตั้ง R เสร็จ สามารถกดติดตั้ง "RStudio Desktop" ที่อยู่ในหมวด Data Science & AI เพื่อให้เขียนโค้ดและดูกราฟได้สะดวกขึ้น',
+          },
+        ],
+        verifyCommand: '"C:\\Program Files\\R\\R-*\\bin\\Rscript.exe" --version',
+        verifyExpected: 'แสดง Rscript (R) version 4.x.x',
+      },
+      macos: {
+        estimatedTime: '3–5 นาที',
+        prerequisites: ['ติดตั้ง Homebrew แล้ว'],
+        steps: [
+          {
+            title: 'ติดตั้ง R ผ่าน Homebrew',
+            detail: 'รันคำสั่งด้านล่างเพื่อติดตั้งภาษา R และคำสั่ง Rscript ลงในระบบ',
+            command: 'brew install r',
+          },
+        ],
+        verifyCommand: 'Rscript --version',
+        verifyExpected: 'แสดง Rscript (R) version 4.x.x',
+      },
+    },
+    guideSteps: [
+      {
+        title: 'ติดตั้งแพ็กเกจ tidyverse สำหรับวิเคราะห์ข้อมูล',
+        description: 'เปิด R Console หรือ RStudio แล้วติดตั้งชุดแพ็กเกจยอดนิยมด้วยคำสั่ง install.packages()',
+        codeSnippet: {
+          windows: 'install.packages("tidyverse")',
+          macos: 'install.packages("tidyverse")',
+        },
+      },
+    ],
+    commands: [
+      {
+        id: 'r-run-script',
+        label: 'รันไฟล์สคริปต์ .R จาก Terminal',
+        description: 'ประมวลผลโค้ด R แบบไม่เปิดหน้าต่าง Console ค้างไว้',
+        group: 'cli',
+        command: { windows: 'Rscript analysis.R', macos: 'Rscript analysis.R' },
+      },
+      {
+        id: 'r-install-pkg',
+        label: 'ติดตั้งแพ็กเกจจาก CRAN ผ่าน CLI',
+        description: 'ติดตั้งไลบรารีเช่น ggplot2 หรือ dplyr ทันที',
+        group: 'cli',
+        command: {
+          windows: 'Rscript -e "install.packages(\'ggplot2\', repos=\'https://cloud.r-project.org\')"',
+          macos: 'Rscript -e "install.packages(\'ggplot2\', repos=\'https://cloud.r-project.org\')"',
+        },
+      },
+    ],
+  },
+  {
+    id: 'rstudio',
+    name: 'RStudio Desktop',
+    developer: 'Posit Software (PBC)',
+    category: 'data-ai',
+    categoryLabel: 'Data Science & AI',
+    license: 'ฟรี / AGPLv3 Open Source',
+    installComplexity: 'easy',
+    shortDesc: 'IDE ยอดนิยมอันดับหนึ่งสำหรับเขียนภาษา R แสดงตาราง Data Frame, กราฟ ggplot2 และทำรายงาน R Markdown ในหน้าจอเดียว',
+    overview:
+      'RStudio Desktop (โดย Posit) คือโปรแกรม IDE มาตรฐานที่ใช้เรียนวิชาสถิติและ Data Science ด้วยภาษา R แบ่งหน้าจอชัดเจนเป็น 4 ช่อง (Source Editor, Console, Environment/Data Viewer และ Plots/Help) ช่วยให้นักเรียนเห็นข้อมูลและกราฟทันทีขณะเขียนโค้ด',
+    studentUseCases: [
+      'เขียนสคริปต์วิเคราะห์ข้อมูลและเปิดดูตาราง Data Frame แบบคล้าย Excel ในหน้าจอ Environment',
+      'สร้างรายงานวิชาสถิติและโปรเจกต์วิเคราะห์ข้อมูลแบบผสมโค้ด+กราฟด้วย R Markdown / Quarto (PDF/HTML)',
+      'ติดตั้งและจัดการแพ็กเกจ R ผ่านปุ่ม Packages ได้โดยไม่ต้องพิมพ์คำสั่งเอง',
+    ],
+    recommendedAddons: [
+      { name: 'R (Statistical Computing)', detail: 'ต้องติดตั้งตัวภาษา R ก่อนเสมอ เพื่อให้ RStudio มี Engine สำหรับประมวลผลโค้ด' },
+    ],
+    accentColor: '#75AADB',
+    iconKey: 'rstudio',
+    docsUrl: 'https://docs.posit.co/ide/user/',
+    downloads: {
+      windows: {
+        url: 'https://posit.co/download/rstudio-desktop/',
+        installerLabel: 'RStudio Desktop Windows Installer (.exe)',
+        fileSize: '230 MB',
+        packageManager: 'winget',
+        cliCommand: 'winget install -e --id Posit.RStudio',
+        requirements: 'Windows 10/11 64-bit · ต้องติดตั้ง R (RProject.R) ไว้ในเครื่องแล้ว',
+        architectureNote: 'เมื่อเปิดครั้งแรก RStudio จะตรวจหาตำแหน่ง R ที่ติดตั้งไว้ในเครื่องโดยอัตโนมัติ',
+      },
+      macos: {
+        url: 'https://posit.co/download/rstudio-desktop/',
+        installerLabel: 'RStudio Desktop macOS DMG / Homebrew Cask',
+        fileSize: '275 MB',
+        packageManager: 'brew',
+        cliCommand: 'brew install --cask rstudio',
+        requirements: 'macOS 13+ · Apple Silicon & Intel · ต้องติดตั้ง R ไว้ในเครื่องแล้ว',
+        architectureNote: 'ติดตั้งลงโฟลเดอร์ Applications พร้อมใช้งานคู่กับ R ที่ติดตั้งผ่าน Homebrew หรือ CRAN',
+      },
+    },
+    detailedInstall: {
+      windows: {
+        estimatedTime: '3–5 นาที',
+        prerequisites: ['ติดตั้ง R (Statistical Computing) ก่อนเปิดใช้งาน RStudio'],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง RStudio Desktop',
+            detail: 'รันคำสั่ง winget ด้านล่างหรือดาวน์โหลดตัวติดตั้งจาก posit.co แล้วกด Next จนเสร็จ',
+            command: 'winget install -e --id Posit.RStudio',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: เปิดโปรแกรมและทดสอบรันโค้ด R',
+            detail: 'เปิด RStudio Desktop จาก Start Menu > สร้างไฟล์ R Script ใหม่ (Ctrl + Shift + N) แล้วพิมพ์ summary(cars) กด Ctrl + Enter เพื่อทดสอบ',
+            warning: 'หากเปิดแล้วขึ้นข้อความไม่พบ R ให้กลับไปติดตั้งรายการ "R (Statistical Computing)" ในหมวดนี้ก่อน',
+          },
+        ],
+      },
+      macos: {
+        estimatedTime: '3–5 นาที',
+        prerequisites: ['ติดตั้ง R (brew install r หรือ CRAN .pkg) แล้ว'],
+        steps: [
+          {
+            title: 'ติดตั้ง RStudio Desktop ผ่าน Homebrew Cask',
+            detail: 'รันคำสั่งด้านล่างเพื่อติดตั้งลง Applications แล้วเปิดใช้งานได้ทันที',
+            command: 'brew install --cask rstudio',
+          },
+        ],
+      },
+    },
+    guideSteps: [
+      {
+        title: 'รันโค้ดทีละบรรทัดและดูผลใน Console ทันที',
+        description: 'วางเคอร์เซอร์ไว้ที่บรรทัดโค้ดในช่อง Source แล้วกด Ctrl + Enter (Windows) หรือ Cmd + Enter (macOS) เพื่อสั่งรันเฉพาะบรรทัดนั้น',
+      },
+      {
+        title: 'กด Export กราฟจากช่อง Plots ไปใส่รายงาน',
+        description: 'เมื่อสั่ง plot() หรือ ggplot() สามารถกด Export > Save as Image หรือ Copy to Clipboard ได้ทันที',
+      },
+    ],
+    commands: [
+      {
+        id: 'rstudio-run-line',
+        label: 'รันบรรทัดปัจจุบันหรือโค้ดที่คลุมไว้',
+        description: 'คีย์ลัดหลักสำหรับรันคำสั่ง R ทีละขั้น',
+        group: 'shortcut',
+        command: { windows: 'Ctrl + Enter', macos: 'Cmd + Enter' },
+      },
+      {
+        id: 'rstudio-assign',
+        label: 'พิมพ์เครื่องหมายกำหนดค่า (<-)',
+        description: 'คีย์ลัดสร้างโอเปอเรเตอร์ <- ของภาษา R อย่างรวดเร็ว',
+        group: 'shortcut',
+        command: { windows: 'Alt + -', macos: 'Option + -' },
+      },
+      {
+        id: 'rstudio-pipe',
+        label: 'พิมพ์เครื่องหมาย Pipe (|> หรือ %>%)',
+        description: 'คีย์ลัดต่อท่อข้อมูลสำหรับ tidyverse / dplyr',
+        group: 'shortcut',
+        command: { windows: 'Ctrl + Shift + M', macos: 'Cmd + Shift + M' },
+      },
+    ],
+  },
+  {
+    id: 'php',
+    name: 'PHP (Standalone CLI)',
+    developer: 'The PHP Group',
+    category: 'web-runtime',
+    categoryLabel: 'Web, Mobile & Languages',
+    license: 'ฟรี / PHP License Open Source',
+    installComplexity: 'moderate',
+    shortDesc: 'ตัวรันภาษา PHP แบบเดี่ยว (CLI + Built-in Server) สำหรับพัฒนาเว็บ PHP/Laravel ด้วย VS Code โดยไม่ต้องเปิด XAMPP',
+    overview:
+      'PHP Standalone ช่วยให้นักเรียนรันคำสั่ง php ใน Terminal และเปิดเว็บเซิร์ฟเวอร์จำลองในตัว (php -S localhost:8000) ได้ทันที เหมาะสำหรับผู้ที่พัฒนาเว็บ Backend ด้วย VS Code, Laravel หรือใช้งานคู่กับฐานข้อมูล MySQL/MariaDB/Docker แยกต่างหากโดยไม่ต้องการชุด XAMPP ขนาดใหญ่',
+    studentUseCases: [
+      'รันโค้ด PHP และทดสอบหน้าเว็บทันทีด้วยเซิร์ฟเวอร์ในตัว (php -S localhost:8000)',
+      'ใช้งานร่วมกับ Composer และ Laravel Artisan ใน Terminal ของ VS Code',
+      'เชื่อมต่อกับ MySQL Server, MariaDB หรือ PostgreSQL ที่รันแยกหรือรันใน Docker',
+    ],
+    recommendedAddons: [
+      { name: 'PHP Intelephense (VS Code)', detail: 'ส่วนขยายเติมโค้ดและตรวจสอบ Syntax ภาษา PHP ที่เร็วและแม่นยำ' },
+      { name: 'Composer', detail: 'ตัวจัดการแพ็กเกจมาตรฐานของภาษา PHP สำหรับติดตั้งไลบรารีและสร้างโปรเจกต์ Laravel' },
+    ],
+    accentColor: '#777BB4',
+    iconKey: 'php',
+    docsUrl: 'https://www.php.net/docs.php',
+    downloads: {
+      windows: {
+        url: 'https://windows.php.net/download/',
+        installerLabel: 'PHP 8.4 Thread-Safe (WinGet / ZIP)',
+        fileSize: '34 MB',
+        packageManager: 'winget',
+        cliCommand: 'winget install -e --id PHP.PHP.8.4',
+        requirements: 'Windows 10/11 64-bit · Visual C++ Redistributable',
+        architectureNote: 'ติดตั้งผ่าน winget จะเพิ่มคำสั่ง php เข้า PATH ให้อัตโนมัติ พร้อมไฟล์ php.ini-development สำหรับเปิด Extension (เช่น pdo_mysql)',
+      },
+      macos: {
+        url: 'https://www.php.net/manual/en/install.macosx.php',
+        installerLabel: 'Homebrew PHP Formula',
+        fileSize: '55 MB',
+        packageManager: 'brew',
+        cliCommand: 'brew install php',
+        requirements: 'macOS 13+ · Apple Silicon & Intel',
+        architectureNote: 'Homebrew ติดตั้ง PHP รุ่นล่าสุดพร้อม Extension พื้นฐาน (pdo_mysql, pdo_pgsql, mbstring, curl) ครบพร้อมใช้ทันที',
+      },
+    },
+    detailedInstall: {
+      windows: {
+        estimatedTime: '3–5 นาที',
+        prerequisites: ['ติดตั้ง Visual C++ Redistributable (หากยังไม่มี)'],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง PHP 8.4 ผ่าน winget',
+            detail: 'รันคำสั่ง winget ด้านล่างแล้วปิด-เปิด PowerShell ใหม่เพื่อให้ PATH อัปเดต',
+            command: 'winget install -e --id PHP.PHP.8.4',
+          },
+          {
+            title: 'ขั้นตอนที่ 2: เปิด Extension ที่จำเป็นใน php.ini (หากต่อฐานข้อมูล)',
+            detail: 'คัดลอก php.ini-development เป็น php.ini ในโฟลเดอร์ที่ติดตั้ง PHP แล้วเอาเครื่องหมาย ; หน้า extension=mysqli, extension=pdo_mysql และ extension=mbstring ออก',
+          },
+        ],
+        verifyCommand: 'php -v',
+        verifyExpected: 'แสดง PHP 8.4.x (cli)',
+        troubleshooting: [
+          {
+            problem: 'เชื่อมต่อ MySQL ไม่ได้ ฟ้อง "could not find driver" หรือ "mysqli not found"',
+            solution: 'ตรวจสอบไฟล์ php.ini ว่าเปิดใช้งาน extension_dir = "ext" และเอา ; หน้า extension=pdo_mysql กับ extension=mysqli ออกแล้ว',
+          },
+        ],
+      },
+      macos: {
+        estimatedTime: '3–4 นาที',
+        prerequisites: ['ติดตั้ง Homebrew แล้ว'],
+        steps: [
+          {
+            title: 'ติดตั้ง PHP ผ่าน Homebrew',
+            detail: 'รันคำสั่งด้านล่างเพื่อติดตั้ง PHP เวอร์ชันล่าสุดลง PATH ทันที',
+            command: 'brew install php',
+          },
+        ],
+        verifyCommand: 'php -v',
+        verifyExpected: 'แสดง PHP 8.x (cli)',
+      },
+    },
+    guideSteps: [
+      {
+        title: 'เปิดเว็บเซิร์ฟเวอร์จำลองในโฟลเดอร์โปรเจกต์ทันที',
+        description: 'ไม่ต้องย้ายไฟล์ไปไว้ใน htdocs สามารถรันเซิร์ฟเวอร์ PHP ในโฟลเดอร์โค้ดปัจจุบันแล้วเปิด http://localhost:8000 ได้เลย',
+        codeSnippet: {
+          windows: 'php -S localhost:8000',
+          macos: 'php -S localhost:8000',
+        },
+      },
+    ],
+    commands: [
+      {
+        id: 'php-serve',
+        label: 'เปิดเซิร์ฟเวอร์จำลอง PHP พอร์ต 8000',
+        description: 'รันเว็บ PHP จากโฟลเดอร์ปัจจุบันทันทีโดยไม่ต้องใช้ Apache/XAMPP',
+        group: 'cli',
+        command: { windows: 'php -S localhost:8000', macos: 'php -S localhost:8000' },
+      },
+      {
+        id: 'php-modules',
+        label: 'ดูรายชื่อ Extension ที่เปิดใช้งานอยู่',
+        description: 'ตรวจสอบว่ามี pdo_mysql, mysqli, curl, gd พร้อมใช้งานหรือไม่',
+        group: 'cli',
+        command: { windows: 'php -m', macos: 'php -m' },
+      },
+      {
+        id: 'php-ini',
+        label: 'เช็กตำแหน่งไฟล์ตั้งค่า php.ini',
+        description: 'ดูว่า PHP กำลังโหลดไฟล์ php.ini จากโฟลเดอร์ไหน',
+        group: 'config',
+        command: { windows: 'php --ini', macos: 'php --ini' },
+      },
+    ],
+  },
+  {
+    id: 'bun',
+    name: 'Bun (JS/TS Runtime)',
+    developer: 'Oven (Jarred Sumner)',
+    category: 'web-runtime',
+    categoryLabel: 'Web, Mobile & Languages',
+    license: 'ฟรี / MIT Open Source',
+    installComplexity: 'easy',
+    shortDesc: 'Runtime ยุคใหม่ความเร็วสูงสำหรับ JavaScript & TypeScript รันไฟล์ .ts ได้ทันที พร้อม Package Manager และ Test Runner ในตัว',
+    overview:
+      'Bun คือ All-in-One JavaScript & TypeScript Toolkit ที่ออกแบบให้แทนที่หรือใช้คู่กับ Node.js โดยมีความเร็วในการติดตั้งแพ็กเกจ (bun install) และรันโค้ดสูงกว่ามาก สามารถรันไฟล์ .ts / .tsx ได้ทันทีโดยไม่ต้องตั้งค่า tsconfig หรือ ts-node เพิ่มเติม และเข้ากันได้กับแพ็กเกจบน npm',
+    studentUseCases: [
+      'รันไฟล์ TypeScript (.ts) และสคริปต์ JavaScript ได้ตรง ๆ ในคำสั่งเดียว (bun run index.ts)',
+      'ติดตั้งแพ็กเกจโปรเจกต์ React / Vite / Next.js ได้เร็วกว่า npm หลายเท่าด้วย bun install',
+      'สร้าง Backend API ความเร็วสูงด้วย ElysiaJS หรือ Hono และรัน Unit Test ด้วย bun test ในตัว',
+    ],
+    recommendedAddons: [
+      { name: 'Bun for Visual Studio Code', detail: 'รองรับ Debug โค้ด TypeScript/JavaScript ที่รันด้วย Bun โดยตรงใน VS Code' },
+    ],
+    accentColor: '#F472B6',
+    iconKey: 'bun',
+    docsUrl: 'https://bun.sh/docs',
+    downloads: {
+      windows: {
+        url: 'https://bun.sh/docs/installation',
+        installerLabel: 'Windows Native Binary (WinGet)',
+        fileSize: '38 MB',
+        packageManager: 'winget',
+        cliCommand: 'winget install -e --id Oven-sh.Bun',
+        requirements: 'Windows 10 (1809+) / Windows 11 64-bit',
+        architectureNote: 'รันแบบ Native บน Windows ไม่ต้องพึ่ง WSL และใช้แทนคำสั่ง npm/npx ด้วย bun/bunx ได้ทันที',
+      },
+      macos: {
+        url: 'https://bun.sh/docs/installation',
+        installerLabel: 'Homebrew Bun Formula',
+        fileSize: '36 MB',
+        packageManager: 'brew',
+        cliCommand: 'brew install bun',
+        requirements: 'macOS 13+ · Apple Silicon & Intel',
+        architectureNote: 'รองรับ Apple Silicon แบบ Native ทำงานเร็วและประหยัดหน่วยความจำมาก',
+      },
+    },
+    detailedInstall: {
+      windows: {
+        estimatedTime: '2 นาที',
+        prerequisites: ['Windows 10/11 64-bit'],
+        steps: [
+          {
+            title: 'ขั้นตอนที่ 1: ติดตั้ง Bun ผ่าน winget',
+            detail: 'รันคำสั่ง winget ด้านล่างแล้วปิด-เปิด PowerShell ใหม่เพื่อให้คำสั่ง bun พร้อมใช้งาน',
+            command: 'winget install -e --id Oven-sh.Bun',
+          },
+        ],
+        verifyCommand: 'bun --version',
+        verifyExpected: 'แสดงเลขเวอร์ชัน เช่น 1.x.x',
+      },
+      macos: {
+        estimatedTime: '2 นาที',
+        prerequisites: ['ติดตั้ง Homebrew แล้ว'],
+        steps: [
+          {
+            title: 'ติดตั้ง Bun ผ่าน Homebrew',
+            detail: 'รันคำสั่งด้านล่างเพื่อติดตั้ง bun และ bunx ลงใน PATH ทันที',
+            command: 'brew install bun',
+          },
+        ],
+        verifyCommand: 'bun --version',
+        verifyExpected: 'แสดงเลขเวอร์ชัน เช่น 1.x.x',
+      },
+    },
+    guideSteps: [
+      {
+        title: 'สร้างและรันโปรเจกต์ TypeScript ในไม่กี่วินาที',
+        description: 'Bun รองรับ TypeScript ในตัวทันที ไม่ต้องติดตั้ง ts-node หรือคอมไพล์ก่อนรัน',
+        codeSnippet: {
+          windows: 'bun init -y && bun run index.ts',
+          macos: 'bun init -y && bun run index.ts',
+        },
+      },
+    ],
+    commands: [
+      {
+        id: 'bun-install',
+        label: 'ติดตั้งแพ็กเกจทั้งหมดอย่างรวดเร็ว',
+        description: 'ใช้แทน npm install (อ่านจาก package.json เดิมได้ทันที)',
+        group: 'cli',
+        command: { windows: 'bun install', macos: 'bun install' },
+      },
+      {
+        id: 'bun-run-ts',
+        label: 'รันไฟล์ TypeScript โดยตรง',
+        description: 'รันไฟล์ .ts พร้อมโหมดรีสตาร์ตอัตโนมัติเมื่อแก้โค้ด (--watch)',
+        group: 'cli',
+        command: { windows: 'bun --watch run index.ts', macos: 'bun --watch run index.ts' },
+      },
+      {
+        id: 'bun-test',
+        label: 'รัน Unit Tests ด้วย Test Runner ในตัว',
+        description: 'ทดสอบไฟล์ *.test.ts ที่เข้ากันได้กับสไตล์ Jest/Vitest',
+        group: 'cli',
+        command: { windows: 'bun test', macos: 'bun test' },
+      },
+      {
+        id: 'bun-x',
+        label: 'รันเครื่องมือ CLI ชั่วคราว (bunx)',
+        description: 'ใช้แทน npx เช่น สร้างโปรเจกต์ Vite หรือรันสคริปต์ต่าง ๆ',
+        group: 'cli',
+        command: { windows: 'bunx create-vite my-app', macos: 'bunx create-vite my-app' },
+      },
+    ],
+  },
 ];

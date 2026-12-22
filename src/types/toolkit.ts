@@ -2,18 +2,23 @@ export type PlatformOS = 'windows' | 'macos';
 
 export type DetectedHostOS = PlatformOS | 'linux' | 'unknown';
 
+export type InstallAction = 'install' | 'update' | 'uninstall';
+
 export type InstallPhase =
   | 'queued'
   | 'preparing'
   | 'downloading'
   | 'verifying'
   | 'installing'
+  | 'uninstalling'
+  | 'cleaning'
   | 'completed'
   | 'failed'
   | 'cancelled';
 
 export interface ToolInstallProgress {
   toolId: string;
+  action?: InstallAction;
   status: 'queued' | 'starting' | 'running' | 'success' | 'error' | 'cancelled';
   phase: InstallPhase;
   progress: number;
@@ -28,6 +33,7 @@ export interface ToolInstallProgress {
 export interface DownloadHistoryEntry {
   id: string;
   toolId: string;
+  action?: InstallAction;
   title?: string;
   subtitle?: string;
   os: PlatformOS;
@@ -169,7 +175,15 @@ export type ToolIconKey =
   | 'miniconda'
   | 'pgadmin'
   | 'laravel'
-  | 'rider';
+  | 'rider'
+  | 'arduino'
+  | 'mariadb'
+  | 'vmware'
+  | 'rust'
+  | 'r'
+  | 'rstudio'
+  | 'php'
+  | 'bun';
 
 export interface ITTool {
   id: string;
@@ -217,6 +231,17 @@ export interface SystemCheckPayload {
   versions?: Record<string, string>;
 }
 
+export interface ToolUpdateInfo {
+  currentVersion?: string;
+  availableVersion: string;
+}
+
+export interface UpdateCheckPayload {
+  os?: PlatformOS;
+  checkedAt?: string;
+  updates: Record<string, ToolUpdateInfo>;
+}
+
 export interface ParsedSystemCheckResult {
   ok: boolean;
   installedIds: string[];
@@ -230,6 +255,7 @@ export interface ParsedSystemCheckResult {
 export interface NativeInstallProgressEvent {
   jobId?: string;
   toolId: string;
+  action?: InstallAction;
   index?: number;
   total?: number;
   status: 'starting' | 'running' | 'success' | 'error' | 'cancelled';
@@ -271,8 +297,19 @@ export interface NativeDesktopBridge {
   isDesktopApp?: boolean;
   platform?: PlatformOS;
   scanInstalledTools?: (toolIds: string[]) => Promise<SystemCheckPayload>;
-  installTool?: (toolId: string) => Promise<NativeInstallBatchResult>;
-  installBatch?: (toolIds: string[]) => Promise<NativeInstallBatchResult>;
+  checkAvailableUpdates?: (toolIds?: string[]) => Promise<UpdateCheckPayload>;
+  installTool?: (
+    toolId: string,
+    options?: { update?: boolean }
+  ) => Promise<NativeInstallBatchResult>;
+  installBatch?: (
+    toolIds: string[],
+    options?: { updateToolIds?: string[] }
+  ) => Promise<NativeInstallBatchResult>;
+  uninstallTool?: (
+    toolId: string,
+    options?: { deepClean?: boolean }
+  ) => Promise<NativeInstallBatchResult>;
   cancelInstall?: () => Promise<{ cancelled: boolean }>;
   onInstallProgress?: (callback: (event: NativeInstallProgressEvent) => void) => () => void;
 }

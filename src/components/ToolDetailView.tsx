@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -13,18 +13,30 @@ import {
   Info,
   ListChecks,
   Loader2,
+  Lock,
+  MoreHorizontal,
   Plus,
+  RefreshCw,
   Search,
   ShieldAlert,
   Square,
   Terminal,
+  Trash2,
   Wrench,
   Zap,
 } from 'lucide-react';
 import { COMPLEXITY_META } from '../data/categories';
-import type { InstallJobState, ITTool, PlatformOS, ToolCommand } from '../types/toolkit';
+import type {
+  InstallJobState,
+  ITTool,
+  PlatformOS,
+  ToolCommand,
+  ToolUpdateInfo,
+} from '../types/toolkit';
 import { isCybersecurityTool } from '../utils/compliance';
 import { getInstallPhaseLabel } from '../utils/installProgress';
+import { getWaitingQueuePosition } from '../utils/installQueue';
+import { getToolUninstallPolicy } from '../utils/uninstallPolicy';
 import {
   canAutoInstallToolOnOS,
   filterCommands,
@@ -42,6 +54,8 @@ interface ToolDetailViewProps {
   isFavorite: boolean;
   isInstalled: boolean;
   installedVersion?: string;
+  availableUpdate?: ToolUpdateInfo;
+  isCheckingUpdates?: boolean;
   isInQueue: boolean;
   canNativeInstall?: boolean;
   installJob?: InstallJobState;
@@ -51,7 +65,9 @@ interface ToolDetailViewProps {
   onToggleInstalled: (toolId: string) => void;
   onToggleQueue: (toolId: string) => void;
   onNativeInstallTool?: (toolId: string) => void;
+  onRequestUninstallTool?: (toolId: string) => void;
   onCancelInstall?: () => void;
+  onCancelTool?: (toolId: string) => void;
   onOpenCompliance?: () => void;
   onRequestDownloadLink?: (tool: ITTool, os: PlatformOS) => void;
   onOpenDownloads?: () => void;
@@ -70,6 +86,8 @@ export function ToolDetailView({
   isFavorite,
   isInstalled,
   installedVersion,
+  availableUpdate,
+  isCheckingUpdates = false,
   isInQueue,
   canNativeInstall = false,
   installJob,
@@ -79,7 +97,9 @@ export function ToolDetailView({
   onToggleInstalled,
   onToggleQueue,
   onNativeInstallTool,
+  onRequestUninstallTool,
   onCancelInstall,
+  onCancelTool,
   onOpenCompliance,
   onRequestDownloadLink,
   onOpenDownloads,
@@ -87,6 +107,21 @@ export function ToolDetailView({
   const [activeTab, setActiveTab] = useState<DetailTab>('overview');
   const [commandQuery, setCommandQuery] = useState('');
   const [commandGroup, setCommandGroup] = useState<'all' | ToolCommand['group']>('all');
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isMoreMenuOpen) return;
+    const close = () => setIsMoreMenuOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsMoreMenuOpen(false);
+    };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [isMoreMenuOpen]);
 
   const platform = getPlatformDownload(tool, selectedOS);
   const installGuide = tool.detailedInstall[selectedOS];
@@ -100,17 +135,27 @@ export function ToolDetailView({
     (installJob?.currentToolId === tool.id ||
       toolProgress?.status === 'starting' ||
       toolProgress?.status === 'running');
+  const isThisToolQueued =
+    Boolean(installJob?.isRunning) && toolProgress?.status === 'queued';
+  const thisToolQueuePos = installJob ? getWaitingQueuePosition(installJob, tool.id) : null;
+  const isAnotherToolRunning =
+    Boolean(installJob?.isRunning) && !isThisToolRunning && !isThisToolQueued;
+  const isThisToolUninstalling = toolProgress?.action === 'uninstall';
+  const uninstallPolicy = getToolUninstallPolicy(tool, selectedOS);
   const displayProgress =
     toolProgress?.progress ??
     (installJob?.completedIds.includes(tool.id) ? 100 : installJob?.overallProgress ?? 0);
   const displayPhaseLabel = toolProgress
-    ? getInstallPhaseLabel(toolProgress.phase)
+    ? getInstallPhaseLabel(toolProgress.phase, toolProgress.action ?? (isInstalled ? 'update' : 'install'))
     : installJob?.isRunning
-      ? 'กำลังดำเนินการติดตั้ง...'
+      ? isInstalled
+        ? 'กำลังดำเนินการอัปเดต...'
+        : 'กำลังดำเนินการติดตั้ง...'
       : 'ดำเนินการเสร็จสิ้น';
   const hasToolFailed = Boolean(
     installJob?.failed.some((f) => f.toolId === tool.id) || toolProgress?.status === 'error'
   );
+  const isToolCancelled = toolProgress?.status === 'cancelled';
 
   const handleDownloadLinkClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (!onRequestDownloadLink) return;
@@ -224,24 +269,100 @@ export function ToolDetailView({
               </>
             ) : canNativeInstall && onNativeInstallTool && canAutoInstallCurrentOS ? (
               <>
-                <button
-                  type="button"
-                  data-testid="native-one-click-install"
-                  disabled={Boolean(installJob?.isRunning)}
-                  onClick={() => onNativeInstallTool(tool.id)}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-55 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-                >
-                  {isThisToolRunning ? (
-                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
-                  ) : (
-                    <Zap className="w-4 h-4 shrink-0" />
-                  )}
-                  <span className={isThisToolRunning ? 'font-mono tabular-nums' : ''}>
-                    {isThisToolRunning
-                      ? `กำลังติดตั้ง... ${displayProgress}%`
-                      : `ติดตั้งทันที (${selectedOS === 'windows' ? 'winget' : 'Homebrew'})`}
+                {isInstalled && !availableUpdate && !isThisToolRunning && !isThisToolQueued ? (
+                  <span
+                    data-testid="native-up-to-date-badge"
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/80 whitespace-nowrap shrink-0"
+                  >
+                    {isCheckingUpdates ? (
+                      <>
+                        <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                        <span>ติดตั้งแล้ว · กำลังเช็กอัปเดต...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        <span>ติดตั้งแล้ว · เวอร์ชันล่าสุด</span>
+                      </>
+                    )}
                   </span>
-                </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="native-one-click-install"
+                    disabled={isThisToolRunning || isThisToolQueued}
+                    onClick={() => onNativeInstallTool(tool.id)}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-55 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                  >
+                    {isThisToolRunning ? (
+                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                    ) : isThisToolQueued ? (
+                      <Clock className="w-4 h-4 shrink-0" />
+                    ) : isInstalled && availableUpdate ? (
+                      <RefreshCw className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <Zap className="w-4 h-4 shrink-0" />
+                    )}
+                    <span className={isThisToolRunning ? 'font-mono tabular-nums' : ''}>
+                      {isThisToolRunning
+                        ? `${isThisToolUninstalling ? 'กำลังถอนการติดตั้ง...' : isInstalled ? 'กำลังอัปเดต...' : 'กำลังติดตั้ง...'} ${displayProgress}%`
+                        : isThisToolQueued
+                          ? `${isThisToolUninstalling ? 'รอคิวถอนการติดตั้ง' : isInstalled ? 'รอคิวอัปเดต' : 'รอคิวติดตั้ง'} (#${thisToolQueuePos ?? 1})`
+                          : isAnotherToolRunning
+                            ? isInstalled && availableUpdate
+                              ? `เพิ่มเข้าคิวอัปเดต (${availableUpdate.availableVersion})`
+                              : `เพิ่มเข้าคิวติดตั้ง (${selectedOS === 'windows' ? 'winget' : 'Homebrew'})`
+                            : isInstalled && availableUpdate
+                              ? `อัปเดตทันที (${availableUpdate.availableVersion})`
+                              : `ติดตั้งทันที (${selectedOS === 'windows' ? 'winget' : 'Homebrew'})`}
+                    </span>
+                  </button>
+                )}
+                <div className="flex items-center flex-wrap justify-end gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                  {isInstalled && availableUpdate && !isThisToolRunning && !isThisToolQueued && (
+                    <>
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium whitespace-nowrap">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          ติดตั้งแล้ว
+                          {installedVersion ? ` (${installedVersion})` : ''}
+                        </span>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
+                  {isInstalled && !availableUpdate && installedVersion && (
+                    <>
+                      <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                        {installedVersion}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                    </>
+                  )}
+                  <a
+                    href={platform.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={handleDownloadLinkClick}
+                    className="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+                  >
+                    {isInstalled ? 'ดาวน์โหลดตัวติดตั้งอีกครั้ง' : 'ดาวน์โหลดตัวติดตั้งเอง'}
+                  </a>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">{platform.fileSize}</span>
+                </div>
+              </>
+            ) : isInstalled ? (
+              <>
+                <span
+                  data-testid="installed-status-badge"
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/45 dark:text-emerald-300 dark:border-emerald-800/80 whitespace-nowrap shrink-0"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>
+                    {installedVersion ? `ติดตั้งแล้ว (${installedVersion})` : 'ติดตั้งแล้วในเครื่อง'}
+                  </span>
+                </span>
                 <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                   <a
                     href={platform.url}
@@ -250,7 +371,7 @@ export function ToolDetailView({
                     onClick={handleDownloadLinkClick}
                     className="font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
                   >
-                    ดาวน์โหลดตัวติดตั้งเอง
+                    ดาวน์โหลดตัวติดตั้งอีกครั้ง
                   </a>
                   <span aria-hidden="true">·</span>
                   <span className="font-mono tabular-nums">{platform.fileSize}</span>
@@ -287,8 +408,10 @@ export function ToolDetailView({
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-xs font-medium min-w-0">
-                  {installJob.isRunning ? (
+                  {isThisToolRunning ? (
                     <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin shrink-0" />
+                  ) : isThisToolQueued || isToolCancelled ? (
+                    <Clock className="w-3.5 h-3.5 text-slate-300 shrink-0" />
                   ) : hasToolFailed ? (
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                   ) : (
@@ -296,6 +419,7 @@ export function ToolDetailView({
                   )}
                   <span className="truncate">
                     {displayPhaseLabel}
+                    {isThisToolQueued ? ` (#${thisToolQueuePos ?? 1})` : ''}
                     {toolProgress?.transferredText ? (
                       <span className="font-mono tabular-nums text-slate-300">
                         {' '}
@@ -309,14 +433,16 @@ export function ToolDetailView({
                   <span className="font-mono tabular-nums text-sm font-bold text-white">
                     {displayProgress}%
                   </span>
-                  {installJob.isRunning && onCancelInstall && (
+                  {(isThisToolRunning || isThisToolQueued) && (onCancelTool || onCancelInstall) && (
                     <button
                       type="button"
-                      onClick={onCancelInstall}
+                      onClick={() =>
+                        onCancelTool ? onCancelTool(tool.id) : onCancelInstall?.()
+                      }
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-md bg-rose-600/20 text-rose-300 hover:bg-rose-600/30 border border-rose-500/40 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Square className="w-3 h-3" />
-                      <span>ยกเลิก</span>
+                      <span>{isThisToolQueued ? 'นำออกจากคิว' : 'ยกเลิก'}</span>
                     </button>
                   )}
                 </div>
@@ -325,19 +451,23 @@ export function ToolDetailView({
               <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
                 <div
                   className={`h-full rounded-full transition-all duration-300 ease-out ${
-                    !installJob.isRunning && !hasToolFailed
+                    !isThisToolRunning && !isThisToolQueued && !isToolCancelled && !hasToolFailed
                       ? 'bg-emerald-500'
                       : hasToolFailed
                         ? 'bg-rose-500'
-                        : 'bg-blue-500'
+                        : isToolCancelled
+                          ? 'bg-slate-500'
+                          : 'bg-blue-500'
                   }`}
                   style={{ width: `${Math.max(0, Math.min(100, displayProgress))}%` }}
                 />
               </div>
 
-              {(toolProgress?.message || installJob.statusMessage) && (
+              {(isThisToolQueued || toolProgress?.message || installJob.statusMessage) && (
                 <p className="text-[11px] text-slate-400 truncate">
-                  {toolProgress?.error ?? toolProgress?.message ?? installJob.statusMessage}
+                  {isThisToolQueued
+                    ? 'รอโปรแกรมก่อนหน้าเสร็จสิ้น จะเริ่มอัตโนมัติทันทีเพื่อป้องกันไฟล์ขัดกัน'
+                    : (toolProgress?.error ?? toolProgress?.message ?? installJob.statusMessage)}
                 </p>
               )}
 
@@ -483,15 +613,64 @@ export function ToolDetailView({
             </button>
           </div>
 
-          <a
-            href={tool.docsUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors whitespace-nowrap"
-          >
-            <span>เอกสารทางการ (Official Docs)</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={tool.docsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors whitespace-nowrap"
+            >
+              <span>เอกสารทางการ (Official Docs)</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+
+            {canNativeInstall && isInstalled && onRequestUninstallTool && (
+              <div className="relative">
+                <button
+                  type="button"
+                  data-testid="tool-detail-more-btn"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsMoreMenuOpen((prev) => !prev);
+                  }}
+                  aria-label={`ตัวเลือกเพิ่มเติมสำหรับ ${tool.name}`}
+                  className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <MoreHorizontal className="w-4 h-4" />
+                </button>
+                {isMoreMenuOpen && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-0 top-full mt-1.5 z-30 w-56 py-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl"
+                  >
+                    {uninstallPolicy.canAutoUninstall ? (
+                      <button
+                        type="button"
+                        data-testid="tool-detail-uninstall-action"
+                        disabled={isThisToolRunning || isThisToolQueued}
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          onRequestUninstallTool(tool.id);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 disabled:opacity-45 flex items-center gap-2 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>ถอนการติดตั้ง</span>
+                      </button>
+                    ) : (
+                      <div
+                        title={uninstallPolicy.protectedReason}
+                        className="px-3.5 py-2 text-[11px] text-slate-400 dark:text-slate-500 flex items-center gap-2 cursor-not-allowed"
+                      >
+                        <Lock className="w-3.5 h-3.5 shrink-0" />
+                        <span>ปกป้องไว้ (ยกเว้นการลบ)</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </section>
 

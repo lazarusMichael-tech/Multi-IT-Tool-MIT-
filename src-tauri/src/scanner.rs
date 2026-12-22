@@ -11,6 +11,8 @@ use tokio::process::Command as TokioCommand;
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 
+use crate::installer::{is_safe_winget_id, match_winget_id_to_tool, strip_terminal_sequences};
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemCheckPayload {
@@ -57,7 +59,7 @@ pub struct ToolProbeEntry {
     pub macos: OsProbe,
 }
 
-/// Native read-only OS detection probes for all 63 MIT catalog tools on Windows and macOS.
+/// Native read-only OS detection probes for all 71 MIT catalog tools on Windows and macOS.
 /// Executed strictly inside the Tauri Rust backend (never via an arbitrary shell).
 pub static TOOL_PROBES: &[ToolProbeEntry] = &[
     ToolProbeEntry {
@@ -931,6 +933,138 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
             ..OsProbe::empty()
         },
     },
+    ToolProbeEntry {
+        id: "arduino-ide",
+        windows: OsProbe {
+            commands: &["arduino-ide"],
+            paths: &[
+                r"%LOCALAPPDATA%\Programs\Arduino IDE\Arduino IDE.exe",
+                r"C:\Program Files\Arduino IDE\Arduino IDE.exe",
+                r"C:\Program Files (x86)\Arduino\arduino.exe",
+            ],
+            ..OsProbe::empty()
+        },
+        macos: OsProbe {
+            apps: &["Arduino IDE.app", "Arduino.app"],
+            ..OsProbe::empty()
+        },
+    },
+    ToolProbeEntry {
+        id: "mariadb",
+        windows: OsProbe {
+            commands: &["mariadb", "mariadbd"],
+            globs: &[
+                GlobProbe {
+                    base_dir: r"C:\Program Files",
+                    pattern: r"(?i)^MariaDB",
+                    sub_path: r"bin\mariadb.exe",
+                },
+                GlobProbe {
+                    base_dir: r"C:\Program Files",
+                    pattern: r"(?i)^MariaDB",
+                    sub_path: r"bin\mysqld.exe",
+                },
+            ],
+            version_args: Some(("mariadb", &["--version"])),
+            ..OsProbe::empty()
+        },
+        macos: OsProbe {
+            commands: &["mariadb", "mariadbd"],
+            version_args: Some(("mariadb", &["--version"])),
+            ..OsProbe::empty()
+        },
+    },
+    ToolProbeEntry {
+        id: "vmware-workstation-pro",
+        windows: OsProbe {
+            commands: &["vmware", "vmrun"],
+            paths: &[
+                r"C:\Program Files (x86)\VMware\VMware Workstation\vmware.exe",
+                r"C:\Program Files\VMware\VMware Workstation\vmware.exe",
+                r"D:\VMware Workstation\vmware.exe",
+            ],
+            ..OsProbe::empty()
+        },
+        macos: OsProbe::empty(),
+    },
+    ToolProbeEntry {
+        id: "rust",
+        windows: OsProbe {
+            commands: &["rustc", "cargo", "rustup"],
+            paths: &[r"%USERPROFILE%\.cargo\bin\rustc.exe"],
+            version_args: Some(("rustc", &["--version"])),
+            ..OsProbe::empty()
+        },
+        macos: OsProbe {
+            commands: &["rustc", "cargo"],
+            version_args: Some(("rustc", &["--version"])),
+            ..OsProbe::empty()
+        },
+    },
+    ToolProbeEntry {
+        id: "r-lang",
+        windows: OsProbe {
+            commands: &["Rscript", "R"],
+            globs: &[GlobProbe {
+                base_dir: r"C:\Program Files\R",
+                pattern: r"(?i)^R-",
+                sub_path: r"bin\Rscript.exe",
+            }],
+            version_args: Some(("Rscript", &["--version"])),
+            ..OsProbe::empty()
+        },
+        macos: OsProbe {
+            commands: &["Rscript", "R"],
+            apps: &["R.app"],
+            version_args: Some(("Rscript", &["--version"])),
+            ..OsProbe::empty()
+        },
+    },
+    ToolProbeEntry {
+        id: "rstudio",
+        windows: OsProbe {
+            paths: &[
+                r"C:\Program Files\RStudio\rstudio.exe",
+                r"%LOCALAPPDATA%\Programs\RStudio\rstudio.exe",
+            ],
+            ..OsProbe::empty()
+        },
+        macos: OsProbe {
+            apps: &["RStudio.app"],
+            ..OsProbe::empty()
+        },
+    },
+    ToolProbeEntry {
+        id: "php",
+        windows: OsProbe {
+            commands: &["php"],
+            paths: &[
+                r"%LOCALAPPDATA%\Microsoft\WinGet\Links\php.exe",
+                r"C:\php\php.exe",
+            ],
+            version_args: Some(("php", &["-v"])),
+            ..OsProbe::empty()
+        },
+        macos: OsProbe {
+            commands: &["php"],
+            version_args: Some(("php", &["-v"])),
+            ..OsProbe::empty()
+        },
+    },
+    ToolProbeEntry {
+        id: "bun",
+        windows: OsProbe {
+            commands: &["bun"],
+            paths: &[r"%USERPROFILE%\.bun\bin\bun.exe"],
+            version_args: Some(("bun", &["--version"])),
+            ..OsProbe::empty()
+        },
+        macos: OsProbe {
+            commands: &["bun"],
+            version_args: Some(("bun", &["--version"])),
+            ..OsProbe::empty()
+        },
+    },
 ];
 
 fn expand_env_path(raw_path: &str) -> String {
@@ -980,6 +1114,18 @@ fn build_hidden_tokio_command(bin: &str, args: &[&str]) -> TokioCommand {
     {
         use std::os::windows::process::CommandExt;
         std_cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+
+        // Ensure WinGet portable shims are visible even if installed after app launch
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let winget_links = format!(r"{local_app_data}\Microsoft\WinGet\Links");
+            let current_path = std::env::var("PATH").unwrap_or_default();
+            if !current_path
+                .to_ascii_lowercase()
+                .contains(&winget_links.to_ascii_lowercase())
+            {
+                std_cmd.env("PATH", format!("{winget_links};{current_path}"));
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -1071,7 +1217,81 @@ fn find_probe(id: &str) -> Option<&'static ToolProbeEntry> {
     TOOL_PROBES.iter().find(|entry| entry.id == id)
 }
 
-/// Scans the host OS concurrently for all requested (or all 52 catalog) tools.
+fn is_valid_winget_list_version(token: &str) -> bool {
+    let trimmed = token.trim();
+    if trimmed.is_empty() || trimmed.len() > 48 {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if matches!(lower.as_str(), "winget" | "msstore" | "unknown") {
+        return false;
+    }
+    trimmed.chars().any(|c| c.is_ascii_digit())
+}
+
+/// Parses read-only `winget list` output into catalog-allowlisted tool IDs and optional installed versions.
+/// Excludes WSL distro entries (`wsl-ubuntu`, `kali-linux`) so `wsl -l -q` remains authoritative for distros.
+pub fn parse_winget_list_installed(raw_output: &str) -> HashMap<&'static str, Option<String>> {
+    let mut found: HashMap<&'static str, Option<String>> = HashMap::new();
+    let mut in_table = false;
+
+    for raw_line in raw_output.lines() {
+        let line = strip_terminal_sequences(raw_line);
+        if line.is_empty() {
+            continue;
+        }
+
+        if !in_table {
+            if line.len() >= 20 && line.chars().all(|c| c == '-') {
+                in_table = true;
+            }
+            continue;
+        }
+
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() < 2 {
+            continue;
+        }
+
+        for (idx, tok) in tokens.iter().enumerate() {
+            if idx == 0 && !tok.contains('.') {
+                continue;
+            }
+            if !is_safe_winget_id(tok) {
+                continue;
+            }
+            let Some(tool_id) = match_winget_id_to_tool(tok) else {
+                continue;
+            };
+            // Let `wsl -l -q` stay authoritative for WSL Linux distros (Microsoft.WSL alone != Ubuntu installed)
+            if matches!(tool_id, "wsl-ubuntu" | "kali-linux") {
+                continue;
+            }
+
+            let candidate_ver = match tokens.get(idx + 1).copied() {
+                Some("<" | ">") => tokens.get(idx + 2).copied(),
+                other => other,
+            };
+            let version = candidate_ver
+                .filter(|v| is_valid_winget_list_version(v))
+                .map(|v| v.chars().take(48).collect::<String>());
+
+            found
+                .entry(tool_id)
+                .and_modify(|existing| {
+                    if existing.is_none() && version.is_some() {
+                        *existing = version.clone();
+                    }
+                })
+                .or_insert(version);
+            break;
+        }
+    }
+
+    found
+}
+
+/// Scans the host OS concurrently for all requested (or all 71 catalog) tools.
 pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemCheckPayload {
     let is_win = !cfg!(target_os = "macos");
     let os_key = if is_win { "windows" } else { "macos" };
@@ -1095,7 +1315,7 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
 
     let sem = Arc::new(Semaphore::new(16));
 
-    let (wsl_out, vbox_out) = tokio::join!(
+    let (wsl_out, vbox_out, winget_list_out) = tokio::join!(
         async {
             if is_win {
                 run_command_safe("wsl", &["-l", "-q"], 2500, &sem).await
@@ -1104,10 +1324,29 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
             }
         },
         run_command_safe("VBoxManage", &["list", "vms"], 2500, &sem),
+        async {
+            if is_win {
+                run_command_safe(
+                    "winget",
+                    &["list", "--disable-interactivity", "--accept-source-agreements"],
+                    6000,
+                    &sem,
+                )
+                .await
+            } else {
+                None
+            }
+        },
     );
 
     let wsl_text = Arc::new(wsl_out.unwrap_or_default().to_lowercase());
     let vbox_text = Arc::new(vbox_out.unwrap_or_default().to_lowercase());
+    let winget_installed = Arc::new(
+        winget_list_out
+            .as_deref()
+            .map(parse_winget_list_installed)
+            .unwrap_or_default(),
+    );
 
     let mut join_set = JoinSet::new();
 
@@ -1117,15 +1356,19 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
         let sem = Arc::clone(&sem);
         let wsl_text = Arc::clone(&wsl_text);
         let vbox_text = Arc::clone(&vbox_text);
+        let winget_installed = Arc::clone(&winget_installed);
 
         join_set.spawn(async move {
-            let mut found = false;
+            let winget_entry = winget_installed.get(id);
+            let mut found = winget_entry.is_some();
 
-            for raw_path in probe.paths {
-                let expanded = expand_env_path(raw_path);
-                if !expanded.is_empty() && Path::new(&expanded).exists() {
-                    found = true;
-                    break;
+            if !found {
+                for raw_path in probe.paths {
+                    let expanded = expand_env_path(raw_path);
+                    if !expanded.is_empty() && Path::new(&expanded).exists() {
+                        found = true;
+                        break;
+                    }
                 }
             }
 
@@ -1176,7 +1419,7 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
                 return None;
             }
 
-            let version = if let Some((bin, args)) = probe.version_args {
+            let cli_version = if let Some((bin, args)) = probe.version_args {
                 run_command_safe(bin, args, 2500, &sem).await.and_then(|out| {
                     let first_line = out.lines().next()?.trim();
                     if first_line.is_empty() {
@@ -1188,6 +1431,8 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
             } else {
                 None
             };
+
+            let version = cli_version.or_else(|| winget_entry.and_then(|v| v.clone()));
 
             Some((id, version))
         });
@@ -1225,8 +1470,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn covers_all_63_catalog_tools_without_duplicates() {
-        assert_eq!(TOOL_PROBES.len(), 63);
+    fn covers_all_71_catalog_tools_without_duplicates() {
+        assert_eq!(TOOL_PROBES.len(), 71);
         let mut seen = HashSet::new();
         for entry in TOOL_PROBES {
             assert!(seen.insert(entry.id), "duplicate tool probe id: {}", entry.id);
@@ -1246,6 +1491,27 @@ mod tests {
     fn decodes_utf16_null_bytes_from_wsl_output() {
         let raw = b"\xef\xbb\xbfU\0b\0u\0n\0t\0u\0\r\0\n\0";
         assert_eq!(decode_command_output(raw), "Ubuntu");
+    }
+
+    #[test]
+    fn parses_winget_list_installed_catalog_tools_and_skips_wsl_runtime() {
+        let sample = "\
+Name                 Id                         Version      Available   Source
+-------------------------------------------------------------------------------
+Docker Desktop       Docker.DockerDesktop       4.103.0                  winget
+Git                  Git.Git                    2.56.1.2                 winget
+Python 3.15          Python.Python.3.15         3.15.3                   winget
+Neovim               Neovim.Neovim              < 0.11.0     0.11.0      winget
+Windows Subsystem    Microsoft.WSL              2.4.12.0                 winget
+Unknown App          Vendor.UnknownApp          1.0.0                    winget
+";
+        let map = parse_winget_list_installed(sample);
+        assert_eq!(map.get("docker").and_then(|v| v.as_deref()), Some("4.103.0"));
+        assert_eq!(map.get("git").and_then(|v| v.as_deref()), Some("2.56.1.2"));
+        assert_eq!(map.get("python").and_then(|v| v.as_deref()), Some("3.15.3"));
+        assert_eq!(map.get("neovim").and_then(|v| v.as_deref()), Some("0.11.0"));
+        assert!(!map.contains_key("wsl-ubuntu"));
+        assert!(!map.contains_key("vscode"));
     }
 
     #[tokio::test]

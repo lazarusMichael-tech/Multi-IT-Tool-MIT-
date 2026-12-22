@@ -38,8 +38,8 @@ export const STARTER_PACKS: StarterPack[] = [
   {
     id: 'year1-essentials',
     name: 'ชุดนักศึกษา IT ปี 1',
-    subtitle: 'เขียนโค้ดพื้นฐาน ส่งงาน GitHub และจดสรุปวิชาเรียน',
-    toolIds: ['vscode', 'git', 'github-desktop', 'python', 'obsidian'],
+    subtitle: 'เขียนโค้ดพื้นฐาน ส่งงาน GitHub และเริ่มต้นภาษา Python',
+    toolIds: ['vscode', 'git', 'github-desktop', 'python'],
   },
   {
     id: 'fullstack-web',

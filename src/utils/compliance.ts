@@ -24,6 +24,8 @@ const PRIVILEGED_INSTALL_TOOL_IDS = new Set([
   'pgadmin',
   'mysql-workbench',
   'mysql-server',
+  'mariadb',
+  'arduino-ide',
   'laragon',
   'xampp',
   'wsl-ubuntu',
@@ -41,6 +43,9 @@ const PRIVILEGED_INSTALL_TOOL_IDS = new Set([
   'python',
   'java',
   'go',
+  'r-lang',
+  'rstudio',
+  'php',
   'dbeaver',
   'blender',
 ]);

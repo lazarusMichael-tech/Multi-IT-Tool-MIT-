@@ -1,7 +1,7 @@
 {
   "name": "multi-it-tool",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.10.1",
   "description": "Multi IT Tool (MIT) — ศูนย์รวมเครื่องมือ คู่มือติดตั้ง และระบบติดตั้งอัตโนมัติสำหรับนักศึกษาสายไอที",
   "type": "module",
   "scripts": {

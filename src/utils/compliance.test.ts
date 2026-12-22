@@ -76,14 +76,24 @@ test('createTauriDesktopBridge maps invoke/listen calls and handles early unsubs
   });
 
   await bridge.scanInstalledTools?.(['vscode', 'bad;id']);
+  await bridge.checkAvailableUpdates?.(['vscode', 'bad;id']);
   await bridge.installTool?.(' git ');
+  await bridge.installTool?.(' git ', { update: true });
   await bridge.installBatch?.(['vscode', 'vscode', '../secret']);
+  await bridge.installBatch?.(['vscode', 'git'], { updateToolIds: ['git', 'bad;id'] });
+  await bridge.uninstallTool?.('vscode', { deepClean: true });
+  await bridge.uninstallTool?.(' git ', { deepClean: false });
   await bridge.cancelInstall?.();
 
   assert.deepEqual(calls, [
     { cmd: 'mit_scan_installed_tools', args: { toolIds: ['vscode'] } },
+    { cmd: 'mit_check_available_updates', args: { toolIds: ['vscode'] } },
     { cmd: 'mit_install_tool', args: { toolId: 'git' } },
+    { cmd: 'mit_install_tool', args: { toolId: 'git', update: true } },
     { cmd: 'mit_install_batch', args: { toolIds: ['vscode'] } },
+    { cmd: 'mit_install_batch', args: { toolIds: ['vscode', 'git'], updateToolIds: ['git'] } },
+    { cmd: 'mit_uninstall_tool', args: { toolId: 'vscode', deepClean: true } },
+    { cmd: 'mit_uninstall_tool', args: { toolId: 'git', deepClean: false } },
     { cmd: 'mit_cancel_install', args: undefined },
   ]);
 
@@ -151,11 +161,70 @@ test('compliance helpers detect cybersecurity and privileged install tools accur
   assert.deepEqual(summary.securityToolNames, [nmap.name, kali.name]);
 });
 
-test('all 63 catalog tools use safe HTTPS external download and docs URLs', () => {
-  assert.equal(IT_TOOLS.length, 63);
+test('all 71 catalog tools use safe HTTPS external download and docs URLs', () => {
+  assert.equal(IT_TOOLS.length, 71);
   for (const tool of IT_TOOLS) {
     assert.equal(isSafeExternalHttpsUrl(tool.docsUrl), true, `docsUrl for ${tool.id}`);
     assert.equal(isSafeExternalHttpsUrl(tool.downloads.windows.url), true, `win url for ${tool.id}`);
     assert.equal(isSafeExternalHttpsUrl(tool.downloads.macos.url), true, `mac url for ${tool.id}`);
   }
+});
+
+test('Rust uninstaller never invokes arbitrary shell binaries', () => {
+  const uninstallerRs = fs.readFileSync(
+    path.join(repoRoot, 'src-tauri/src/uninstaller.rs'),
+    'utf8'
+  );
+  assert.doesNotMatch(uninstallerRs, /Command::new\(["'](cmd|powershell|sh|bash)["']\)/);
+  assert.doesNotMatch(uninstallerRs, /["']-Command["']/);
+  assert.doesNotMatch(uninstallerRs, /["']\/c["']/);
+});
+
+test('app version stays synchronized across package.json, Cargo.toml, and tauri.conf.json', () => {
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, 'package.json'), 'utf8')
+  ) as { version: string };
+  const cargoToml = fs.readFileSync(path.join(repoRoot, 'src-tauri/Cargo.toml'), 'utf8');
+  const cargoVersionMatch = cargoToml.match(/^version\s*=\s*"([^"]+)"/m);
+  const tauriConf = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8')
+  ) as { version: string };
+
+  assert.match(pkg.version, /^1\.\d+\.\d+$/);
+  assert.equal(cargoVersionMatch?.[1], pkg.version);
+  assert.equal(tauriConf.version, pkg.version);
+});
+
+test('Windows NSIS installer configures safe clean-uninstall hooks without deleting data on updates', () => {
+  const conf = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, 'src-tauri/tauri.conf.json'), 'utf8')
+  ) as {
+    bundle: {
+      windows: {
+        nsis: {
+          installMode?: string;
+          installerHooks?: string;
+        };
+      };
+    };
+  };
+
+  assert.equal(conf.bundle.windows.nsis.installMode, 'currentUser');
+  assert.equal(conf.bundle.windows.nsis.installerHooks, './windows/hooks.nsh');
+
+  const hooksPath = path.resolve(
+    repoRoot,
+    'src-tauri',
+    conf.bundle.windows.nsis.installerHooks!
+  );
+  const hooks = fs.readFileSync(hooksPath, 'utf8');
+
+  assert.match(hooks, /!macro NSIS_HOOK_POSTUNINSTALL/);
+  assert.match(hooks, /\$\{If\}\s+\$UpdateMode\s+<>\s+1/);
+  assert.match(hooks, /RmDir\s+\/r\s+"\$LOCALAPPDATA\\\$\{BUNDLEID\}"/);
+  assert.match(hooks, /RmDir\s+\/r\s+\/REBOOTOK\s+"\$LOCALAPPDATA\\\$\{BUNDLEID\}"/);
+  assert.match(hooks, /RmDir\s+\/r\s+"\$APPDATA\\\$\{BUNDLEID\}"/);
+  assert.match(hooks, /DeleteRegKey\s+SHCTX\s+"\$\{MANUPRODUCTKEY\}"/);
+  assert.doesNotMatch(hooks, /RmDir\s+\/r\s+.*\$INSTDIR/i);
+  assert.doesNotMatch(hooks, /(cmd\.exe|powershell|nsExec|ExecWait)/i);
 });

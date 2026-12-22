@@ -7,6 +7,7 @@ import {
   generateInstallScript,
   getCategoryCounts,
   getPlatformDownload,
+  getUpgradeCliCommand,
   toggleIdInList,
 } from './toolkitLogic';
 
@@ -44,7 +45,7 @@ test('filterTools filters by category, install complexity, and search query', ()
     query: '',
     favorites: [],
   });
-  assert.equal(vmTools.length, 4);
+  assert.equal(vmTools.length, 5);
 
   const burpResults = filterTools(IT_TOOLS, {
     category: 'all',
@@ -116,4 +117,42 @@ test('toggleIdInList adds and removes IDs immutably', () => {
   const added = toggleIdInList(start, 'git');
   assert.deepEqual(added, ['vscode', 'git']);
   assert.deepEqual(toggleIdInList(added, 'vscode'), ['git']);
+});
+
+test('getUpgradeCliCommand and generateInstallScript emit upgrade commands for installed tools', () => {
+  assert.equal(
+    getUpgradeCliCommand('winget install -e --id Microsoft.VisualStudioCode'),
+    'winget upgrade -e --id Microsoft.VisualStudioCode'
+  );
+  assert.equal(
+    getUpgradeCliCommand('brew install --cask visual-studio-code'),
+    'brew upgrade --cask visual-studio-code'
+  );
+  assert.equal(getUpgradeCliCommand('brew install git'), 'brew upgrade git');
+  assert.equal(getUpgradeCliCommand('wsl --install -d Ubuntu'), 'wsl --update');
+
+  const selected = IT_TOOLS.filter(
+    (t) => t.id === 'vscode' || t.id === 'git' || t.id === 'wsl-ubuntu'
+  );
+  const winScript = generateInstallScript(selected, 'windows', ['vscode', 'wsl-ubuntu']);
+  assert.match(winScript.content, /กำลังอัปเดต Visual Studio Code/);
+  assert.match(
+    winScript.content,
+    /winget upgrade -e --id Microsoft\.VisualStudioCode --accept-package-agreements/
+  );
+  assert.match(winScript.content, /กำลังติดตั้ง Git/);
+  assert.match(winScript.content, /winget install -e --id Git\.Git --accept-package-agreements/);
+  assert.match(winScript.content, /\nwsl --update\n/);
+
+  const macScript = generateInstallScript(selected, 'macos', ['vscode']);
+  assert.match(macScript.content, /กำลังอัปเดต Visual Studio Code/);
+  assert.match(macScript.content, /brew upgrade --cask visual-studio-code/);
+  assert.match(macScript.content, /กำลังติดตั้ง Git/);
+  assert.match(macScript.content, /brew install git/);
+
+  // When availableUpdateIds is provided, up-to-date installed tools are skipped
+  const checkedWinScript = generateInstallScript(selected, 'windows', ['vscode', 'git'], ['vscode']);
+  assert.match(checkedWinScript.content, /winget upgrade -e --id Microsoft\.VisualStudioCode/);
+  assert.match(checkedWinScript.content, /# ข้าม Git \(เป็นเวอร์ชันล่าสุดอยู่แล้ว\)/);
+  assert.match(checkedWinScript.content, /\nwsl --install -d Ubuntu\n/);
 });

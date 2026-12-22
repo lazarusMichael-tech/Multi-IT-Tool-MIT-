@@ -6,6 +6,7 @@ import type {
   NativeInstallProgressEvent,
   PlatformOS,
   SystemCheckPayload,
+  UpdateCheckPayload,
 } from '../types/toolkit';
 
 export const TOOL_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -86,13 +87,28 @@ export function createTauriDesktopBridge(deps: TauriBridgeDeps): NativeDesktopBr
       deps.invokeFn<SystemCheckPayload>('mit_scan_installed_tools', {
         toolIds: Array.isArray(toolIds) ? sanitizeToolIds(toolIds, 128) : undefined,
       }),
-    installTool: (toolId: string) =>
+    checkAvailableUpdates: (toolIds?: string[]) =>
+      deps.invokeFn<UpdateCheckPayload>('mit_check_available_updates', {
+        toolIds: Array.isArray(toolIds) ? sanitizeToolIds(toolIds, 128) : undefined,
+      }),
+    installTool: (toolId: string, options?: { update?: boolean }) =>
       deps.invokeFn<NativeInstallBatchResult>('mit_install_tool', {
         toolId: typeof toolId === 'string' ? toolId.trim() : '',
+        ...(options?.update ? { update: true } : {}),
       }),
-    installBatch: (toolIds: string[]) =>
-      deps.invokeFn<NativeInstallBatchResult>('mit_install_batch', {
+    installBatch: (toolIds: string[], options?: { updateToolIds?: string[] }) => {
+      const updateIds = options?.updateToolIds?.length
+        ? sanitizeToolIds(options.updateToolIds, 128)
+        : [];
+      return deps.invokeFn<NativeInstallBatchResult>('mit_install_batch', {
         toolIds: sanitizeToolIds(toolIds, 128),
+        ...(updateIds.length > 0 ? { updateToolIds: updateIds } : {}),
+      });
+    },
+    uninstallTool: (toolId: string, options?: { deepClean?: boolean }) =>
+      deps.invokeFn<NativeInstallBatchResult>('mit_uninstall_tool', {
+        toolId: typeof toolId === 'string' ? toolId.trim() : '',
+        deepClean: options?.deepClean !== false,
       }),
     cancelInstall: () => deps.invokeFn<{ cancelled: boolean }>('mit_cancel_install'),
     onInstallProgress: (callback: (event: NativeInstallProgressEvent) => void) => {

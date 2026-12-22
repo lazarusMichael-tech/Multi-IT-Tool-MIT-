@@ -672,6 +672,103 @@ export const SYSTEM_CHECK_PROBES: Record<string, ToolDetectionProbe> = {
       vboxMatch: 'arch',
     },
   },
+  'arduino-ide': {
+    windows: {
+      commands: ['arduino-ide'],
+      paths: [
+        '$env:LOCALAPPDATA\\Programs\\Arduino IDE\\Arduino IDE.exe',
+        'C:\\Program Files\\Arduino IDE\\Arduino IDE.exe',
+        'C:\\Program Files (x86)\\Arduino\\arduino.exe',
+      ],
+    },
+    macos: {
+      apps: ['Arduino IDE.app', 'Arduino.app'],
+    },
+  },
+  mariadb: {
+    windows: {
+      commands: ['mariadb', 'mariadbd'],
+      paths: [
+        'C:\\Program Files\\MariaDB*\\bin\\mariadb.exe',
+        'C:\\Program Files\\MariaDB*\\bin\\mysqld.exe',
+      ],
+      versionCmd: '(mariadb --version 2>$null)',
+    },
+    macos: {
+      commands: ['mariadb', 'mariadbd'],
+      versionCmd: 'mariadb --version 2>/dev/null',
+    },
+  },
+  'vmware-workstation-pro': {
+    windows: {
+      commands: ['vmware', 'vmrun'],
+      paths: [
+        'C:\\Program Files (x86)\\VMware\\VMware Workstation\\vmware.exe',
+        'C:\\Program Files\\VMware\\VMware Workstation\\vmware.exe',
+        'D:\\VMware Workstation\\vmware.exe',
+      ],
+    },
+    macos: {},
+  },
+  rust: {
+    windows: {
+      commands: ['rustc', 'cargo', 'rustup'],
+      paths: ['$env:USERPROFILE\\.cargo\\bin\\rustc.exe'],
+      versionCmd: '(rustc --version 2>$null)',
+    },
+    macos: {
+      commands: ['rustc', 'cargo'],
+      versionCmd: 'rustc --version 2>/dev/null',
+    },
+  },
+  'r-lang': {
+    windows: {
+      commands: ['Rscript', 'R'],
+      paths: ['C:\\Program Files\\R\\R-*\\bin\\Rscript.exe'],
+      versionCmd: '(Rscript --version 2>&1 | Select-Object -First 1)',
+    },
+    macos: {
+      commands: ['Rscript', 'R'],
+      apps: ['R.app'],
+      versionCmd: 'Rscript --version 2>&1 | head -n 1',
+    },
+  },
+  rstudio: {
+    windows: {
+      paths: [
+        'C:\\Program Files\\RStudio\\rstudio.exe',
+        '$env:LOCALAPPDATA\\Programs\\RStudio\\rstudio.exe',
+      ],
+    },
+    macos: {
+      apps: ['RStudio.app'],
+    },
+  },
+  php: {
+    windows: {
+      commands: ['php'],
+      paths: [
+        '$env:LOCALAPPDATA\\Microsoft\\WinGet\\Links\\php.exe',
+        'C:\\php\\php.exe',
+      ],
+      versionCmd: '(php -v 2>$null | Select-Object -First 1)',
+    },
+    macos: {
+      commands: ['php'],
+      versionCmd: 'php -v 2>/dev/null | head -n 1',
+    },
+  },
+  bun: {
+    windows: {
+      commands: ['bun'],
+      paths: ['$env:USERPROFILE\\.bun\\bin\\bun.exe'],
+      versionCmd: '(bun --version 2>$null)',
+    },
+    macos: {
+      commands: ['bun'],
+      versionCmd: 'bun --version 2>/dev/null',
+    },
+  },
 };
 
 function sanitizeVersionString(raw: unknown): string | null {
@@ -1090,6 +1187,14 @@ export function reduceInstallProgressEvent(
   let nextStartedAt = prevItem.startedAt;
   let nextFinishedAt = prevItem.finishedAt;
 
+  const nextAction = event.action ?? prevItem.action;
+  const failFallback =
+    nextAction === 'uninstall'
+      ? 'ถอนการติดตั้งไม่สำเร็จ'
+      : nextAction === 'update'
+        ? 'อัปเดตไม่สำเร็จ'
+        : 'ติดตั้งไม่สำเร็จ';
+
   if (event.status === 'starting') {
     nextPhase = event.phase ?? 'preparing';
     nextProgress = Math.max(prevItem.progress, Math.min(99, Math.round(event.progress ?? 4)));
@@ -1119,7 +1224,7 @@ export function reduceInstallProgressEvent(
       typeof event.progress === 'number' && Number.isFinite(event.progress)
         ? Math.max(0, Math.min(99, Math.round(event.progress)))
         : prevItem.progress;
-    nextError = event.message || 'ติดตั้งไม่สำเร็จ';
+    nextError = event.message || failFallback;
     nextFinishedAt = nowIso;
   } else if (event.status === 'cancelled') {
     nextPhase = 'cancelled';
@@ -1132,6 +1237,7 @@ export function reduceInstallProgressEvent(
 
   const nextItem: ToolInstallProgress = {
     ...prevItem,
+    action: nextAction,
     status: event.status,
     phase: nextPhase,
     progress: nextProgress,
@@ -1162,26 +1268,39 @@ export function reduceInstallProgressEvent(
     event.status === 'error'
       ? [
           ...prev.failed.filter((f) => f.toolId !== event.toolId),
-          { toolId: event.toolId, error: event.message || 'ติดตั้งไม่สำเร็จ' },
+          { toolId: event.toolId, error: event.message || failFallback },
         ]
       : event.status === 'success'
         ? prev.failed.filter((f) => f.toolId !== event.toolId)
         : prev.failed;
 
+  const preserveActiveSession = prev.isRunning && prev.targetToolIds.length > 0;
+  const nextJobId =
+    preserveActiveSession && prev.jobId ? prev.jobId : (event.jobId ?? prev.jobId);
+  const nextTotal = Math.max(nextTargetIds.length, event.total ?? prev.total);
+  const toolPos = nextTargetIds.indexOf(event.toolId);
+  const nextCurrentIndex =
+    preserveActiveSession && nextTargetIds.length > 1 && event.total === 1 && toolPos >= 0
+      ? toolPos + 1
+      : (event.index ?? prev.currentIndex);
+  const hasRemainingQueued = nextTargetIds.some(
+    (id) => id !== event.toolId && nextItemsByToolId[id]?.status === 'queued'
+  );
+
   return {
     ...prev,
-    jobId: event.jobId ?? prev.jobId,
+    jobId: nextJobId,
     targetToolIds: nextTargetIds,
     currentToolId: event.toolId,
-    currentIndex: event.index ?? prev.currentIndex,
-    total: event.total ?? prev.total,
+    currentIndex: nextCurrentIndex,
+    total: nextTotal,
     completedIds: nextCompleted,
     failed: nextFailed,
     itemsByToolId: nextItemsByToolId,
     overallProgress: calculateOverallInstallProgress(nextTargetIds, nextItemsByToolId),
     statusMessage: event.message ?? prev.statusMessage,
     logs: nextLogs,
-    cancelled: event.status === 'cancelled' ? true : prev.cancelled,
+    cancelled: event.status === 'cancelled' && !hasRemainingQueued ? true : prev.cancelled,
   };
 }
 

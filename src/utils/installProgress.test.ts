@@ -7,6 +7,7 @@ import {
   createInitialJobItems,
   detectHostOS,
   formatRelativeTimeThai,
+  getInstallPhaseLabel,
   isOSMismatched,
   parseProgressFromOutputLine,
 } from './installProgress';
@@ -187,4 +188,59 @@ test('formatRelativeTimeThai formats seconds, minutes, hours, yesterday, and old
   assert.equal(formatRelativeTimeThai('2026-12-19T10:00:00.000Z', now), 'เมื่อวาน');
   const older = formatRelativeTimeThai('2026-12-10T10:00:00.000Z', now);
   assert.ok(older.length > 0 && older !== 'เมื่อวาน');
+});
+
+test('update action sets tailored Thai phase labels, initial items, and history entries', () => {
+  assert.equal(getInstallPhaseLabel('queued', 'update'), 'รอคิวอัปเดต');
+  assert.equal(getInstallPhaseLabel('preparing', 'update'), 'กำลังตรวจสอบอัปเดต...');
+  assert.equal(getInstallPhaseLabel('downloading', 'update'), 'กำลังดาวน์โหลดอัปเดต');
+  assert.equal(getInstallPhaseLabel('installing', 'update'), 'กำลังอัปเดตลงเครื่อง');
+  assert.equal(getInstallPhaseLabel('completed', 'update'), 'อัปเดตสำเร็จ');
+  assert.equal(getInstallPhaseLabel('failed', 'update'), 'อัปเดตไม่สำเร็จ');
+  assert.equal(getInstallPhaseLabel('completed', 'install'), 'ติดตั้งสำเร็จ');
+
+  const startedAt = '2026-12-20T16:00:00.000Z';
+  const items = createInitialJobItems(['vscode', 'git'], startedAt, ['vscode']);
+  assert.equal(items.vscode.action, 'update');
+  assert.equal(items.vscode.message, 'กำลังเตรียมการอัปเดต...');
+  assert.equal(items.git.action, 'install');
+  assert.equal(items.git.message, 'รอคิวติดตั้ง...');
+
+  let state: InstallJobState = {
+    ...createIdleInstallJob(),
+    jobId: 'job-upd-1',
+    isRunning: true,
+    targetToolIds: ['vscode', 'git'],
+    currentToolId: 'vscode',
+    currentIndex: 1,
+    total: 2,
+    itemsByToolId: items,
+    overallProgress: calculateOverallInstallProgress(['vscode', 'git'], items),
+    startedAt,
+  };
+
+  state = reduceInstallProgressEvent(state, {
+    jobId: 'job-upd-1',
+    toolId: 'vscode',
+    action: 'update',
+    status: 'success',
+    message: 'เป็นเวอร์ชันล่าสุดอยู่แล้ว',
+  });
+  state = reduceInstallProgressEvent(state, {
+    jobId: 'job-upd-1',
+    toolId: 'git',
+    action: 'install',
+    status: 'success',
+    message: 'ติดตั้งเรียบร้อยแล้ว',
+  });
+
+  const history = buildHistoryEntriesFromJob(
+    { ...state, isRunning: false, finished: true },
+    'windows',
+    '2026-12-20T16:02:00.000Z'
+  );
+  assert.equal(history[0].action, 'update');
+  assert.equal(history[0].message, 'เป็นเวอร์ชันล่าสุดอยู่แล้ว');
+  assert.equal(history[1].action, 'install');
+  assert.equal(history[1].message, 'ติดตั้งสำเร็จ');
 });

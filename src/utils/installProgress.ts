@@ -1,6 +1,7 @@
 import type {
   DetectedHostOS,
   DownloadHistoryEntry,
+  InstallAction,
   InstallJobState,
   InstallPhase,
   PlatformOS,
@@ -233,27 +234,50 @@ export function parseProgressFromOutputLine(
 
 export function createInitialJobItems(
   toolIds: string[],
-  startedAtIso: string
+  startedAtIso: string,
+  updateToolIds?: string[],
+  uninstallToolIds?: string[]
 ): Record<string, ToolInstallProgress> {
+  const updateSet = new Set(updateToolIds ?? []);
+  const uninstallSet = new Set(uninstallToolIds ?? []);
   const items: Record<string, ToolInstallProgress> = {};
   toolIds.forEach((toolId, index) => {
+    const action: InstallAction = uninstallSet.has(toolId)
+      ? 'uninstall'
+      : updateSet.has(toolId)
+        ? 'update'
+        : 'install';
+    const startMsg =
+      action === 'uninstall'
+        ? 'กำลังเตรียมถอนการติดตั้ง...'
+        : action === 'update'
+          ? 'กำลังเตรียมการอัปเดต...'
+          : 'กำลังเตรียมการติดตั้ง...';
+    const queuedMsg =
+      action === 'uninstall'
+        ? 'รอคิวถอนการติดตั้ง...'
+        : action === 'update'
+          ? 'รอคิวอัปเดต...'
+          : 'รอคิวติดตั้ง...';
     if (index === 0) {
       items[toolId] = {
         toolId,
+        action,
         status: 'starting',
         phase: 'preparing',
         progress: 2,
-        message: 'กำลังเตรียมการติดตั้ง...',
+        message: startMsg,
         startedAt: startedAtIso,
         logs: [],
       };
     } else {
       items[toolId] = {
         toolId,
+        action,
         status: 'queued',
         phase: 'queued',
         progress: 0,
-        message: 'รอคิวติดตั้ง...',
+        message: queuedMsg,
         logs: [],
       };
     }
@@ -277,7 +301,52 @@ export function calculateOverallInstallProgress(
   return Math.max(0, Math.min(100, Math.round(total / ids.length)));
 }
 
-export function getInstallPhaseLabel(phase: InstallPhase): string {
+export function getInstallPhaseLabel(
+  phase: InstallPhase,
+  action: InstallAction = 'install'
+): string {
+  if (action === 'uninstall') {
+    switch (phase) {
+      case 'queued':
+        return 'รอคิวถอนการติดตั้ง';
+      case 'preparing':
+        return 'กำลังเตรียมถอนการติดตั้ง...';
+      case 'uninstalling':
+        return 'กำลังถอนการติดตั้ง';
+      case 'cleaning':
+        return 'กำลังล้างไฟล์ตกค้าง';
+      case 'completed':
+        return 'ถอนการติดตั้งสำเร็จ';
+      case 'failed':
+        return 'ถอนการติดตั้งไม่สำเร็จ';
+      case 'cancelled':
+        return 'ยกเลิกแล้ว';
+      default:
+        return 'กำลังถอนการติดตั้ง';
+    }
+  }
+  if (action === 'update') {
+    switch (phase) {
+      case 'queued':
+        return 'รอคิวอัปเดต';
+      case 'preparing':
+        return 'กำลังตรวจสอบอัปเดต...';
+      case 'downloading':
+        return 'กำลังดาวน์โหลดอัปเดต';
+      case 'verifying':
+        return 'กำลังตรวจสอบไฟล์';
+      case 'installing':
+        return 'กำลังอัปเดตลงเครื่อง';
+      case 'completed':
+        return 'อัปเดตสำเร็จ';
+      case 'failed':
+        return 'อัปเดตไม่สำเร็จ';
+      case 'cancelled':
+        return 'ยกเลิกแล้ว';
+      default:
+        return 'กำลังดำเนินการ';
+    }
+  }
   switch (phase) {
     case 'queued':
       return 'รอคิวติดตั้ง';
@@ -295,6 +364,8 @@ export function getInstallPhaseLabel(phase: InstallPhase): string {
       return 'ติดตั้งไม่สำเร็จ';
     case 'cancelled':
       return 'ยกเลิกแล้ว';
+    default:
+      return 'กำลังดำเนินการ';
   }
 }
 
@@ -324,6 +395,80 @@ export function formatRelativeTimeThai(isoTimestamp: string, nowMs: number = Dat
   });
 }
 
+export function buildHistoryEntryForTool(
+  job: InstallJobState,
+  toolId: string,
+  os: PlatformOS,
+  finishedAtIso: string
+): DownloadHistoryEntry | null {
+  const item = job.itemsByToolId[toolId];
+  const action: InstallAction = item?.action ?? 'install';
+  const isCompleted = job.completedIds.includes(toolId) || item?.status === 'success';
+  const failure = job.failed.find((f) => f.toolId === toolId);
+  const isFailed = Boolean(failure) || item?.status === 'error';
+  const isCancelled = item?.status === 'cancelled' || (job.cancelled && !isCompleted && !isFailed);
+
+  let status: DownloadHistoryEntry['status'];
+  let phase: InstallPhase;
+  let progress: number;
+  let message: string;
+
+  if (isCompleted) {
+    status = 'completed';
+    phase = 'completed';
+    progress = 100;
+    message =
+      action === 'uninstall'
+        ? item?.message?.includes('ล้างไฟล์ตกค้าง')
+          ? item.message
+          : 'ถอนการติดตั้งสำเร็จ'
+        : item?.message === 'เป็นเวอร์ชันล่าสุดอยู่แล้ว'
+          ? 'เป็นเวอร์ชันล่าสุดอยู่แล้ว'
+          : action === 'update'
+            ? 'อัปเดตสำเร็จ'
+            : 'ติดตั้งสำเร็จ';
+  } else if (isFailed) {
+    status = 'failed';
+    phase = 'failed';
+    progress = item?.progress ?? 0;
+    message =
+      failure?.error ??
+      item?.error ??
+      (action === 'uninstall'
+        ? 'ถอนการติดตั้งไม่สำเร็จ'
+        : action === 'update'
+          ? 'อัปเดตไม่สำเร็จ'
+          : 'ติดตั้งไม่สำเร็จ');
+  } else if (isCancelled) {
+    status = 'cancelled';
+    phase = 'cancelled';
+    progress = item?.progress ?? 0;
+    message =
+      action === 'uninstall'
+        ? 'ยกเลิกการถอนการติดตั้งแล้ว'
+        : action === 'update'
+          ? 'ยกเลิกการอัปเดตแล้ว'
+          : 'ยกเลิกการติดตั้งแล้ว';
+  } else {
+    return null;
+  }
+
+  return {
+    id: `${job.jobId ?? 'job'}-${toolId}-${Date.parse(finishedAtIso) || Date.now()}`,
+    toolId,
+    action,
+    os,
+    method: 'native-install',
+    status,
+    progress,
+    phase,
+    message,
+    transferredText: item?.transferredText,
+    timestamp: item?.finishedAt ?? finishedAtIso,
+    logs: item?.logs?.length ? item.logs.slice(-20) : undefined,
+  };
+}
+
 export function buildHistoryEntriesFromJob(
   job: InstallJobState,
   os: PlatformOS,
@@ -334,49 +479,8 @@ export function buildHistoryEntriesFromJob(
     job.targetToolIds.length > 0 ? job.targetToolIds : Object.keys(job.itemsByToolId);
 
   for (const toolId of ids) {
-    const item = job.itemsByToolId[toolId];
-    const isCompleted = job.completedIds.includes(toolId) || item?.status === 'success';
-    const failure = job.failed.find((f) => f.toolId === toolId);
-    const isFailed = Boolean(failure) || item?.status === 'error';
-    const isCancelled = job.cancelled || item?.status === 'cancelled';
-
-    let status: DownloadHistoryEntry['status'];
-    let phase: InstallPhase;
-    let progress: number;
-    let message: string;
-
-    if (isCompleted) {
-      status = 'completed';
-      phase = 'completed';
-      progress = 100;
-      message = 'ติดตั้งสำเร็จ';
-    } else if (isFailed) {
-      status = 'failed';
-      phase = 'failed';
-      progress = item?.progress ?? 0;
-      message = failure?.error ?? item?.error ?? 'ติดตั้งไม่สำเร็จ';
-    } else if (isCancelled) {
-      status = 'cancelled';
-      phase = 'cancelled';
-      progress = item?.progress ?? 0;
-      message = 'ยกเลิกการติดตั้งแล้ว';
-    } else {
-      continue;
-    }
-
-    entries.push({
-      id: `${job.jobId ?? 'job'}-${toolId}-${Date.parse(finishedAtIso) || Date.now()}`,
-      toolId,
-      os,
-      method: 'native-install',
-      status,
-      progress,
-      phase,
-      message,
-      transferredText: item?.transferredText,
-      timestamp: item?.finishedAt ?? finishedAtIso,
-      logs: item?.logs?.length ? item.logs.slice(-20) : undefined,
-    });
+    const entry = buildHistoryEntryForTool(job, toolId, os, finishedAtIso);
+    if (entry) entries.push(entry);
   }
 
   return entries;

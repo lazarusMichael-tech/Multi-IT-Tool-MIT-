@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AlertTriangle, ShieldCheck, Terminal, X, Zap } from 'lucide-react';
+import { AlertTriangle, Clock, RefreshCw, ShieldCheck, Terminal, X, Zap } from 'lucide-react';
 import type { DetectedHostOS, ITTool, PlatformOS } from '../types/toolkit';
 import { analyzeInstallConsent } from '../utils/compliance';
 import { getOSDisplayName } from '../utils/installProgress';
@@ -8,8 +8,10 @@ import { ToolEmblem } from './ToolEmblem';
 interface InstallConsentModalProps {
   isOpen: boolean;
   tools: ITTool[];
+  installedIds?: string[];
   selectedOS: PlatformOS;
   hostOS?: DetectedHostOS;
+  isAppendingToQueue?: boolean;
   onCancel: () => void;
   onConfirm: (toolIds: string[]) => void;
   onOpenCompliance: () => void;
@@ -18,8 +20,10 @@ interface InstallConsentModalProps {
 export function InstallConsentModal({
   isOpen,
   tools,
+  installedIds = [],
   selectedOS,
   hostOS,
+  isAppendingToQueue = false,
   onCancel,
   onConfirm,
   onOpenCompliance,
@@ -36,6 +40,10 @@ export function InstallConsentModal({
 
   const summary = analyzeInstallConsent(tools, selectedOS);
   const canProceed = !summary.hasSecurityTools || acceptedSecurityTerms;
+  const installedSet = new Set(installedIds);
+  const updateCount = tools.filter((tool) => installedSet.has(tool.id)).length;
+  const allUpdates = updateCount === tools.length;
+  const isMixed = updateCount > 0 && updateCount < tools.length;
 
   return (
     <div
@@ -57,7 +65,11 @@ export function InstallConsentModal({
                 id="install-consent-title"
                 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate"
               >
-                ยืนยันก่อนติดตั้งโปรแกรมลงในเครื่อง
+                {allUpdates
+                  ? 'ยืนยันก่อนอัปเดตโปรแกรมในเครื่อง'
+                  : isMixed
+                    ? 'ยืนยันก่อนติดตั้งและอัปเดตโปรแกรม'
+                    : 'ยืนยันก่อนติดตั้งโปรแกรมลงในเครื่อง'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 ตรวจสอบรายการและสิทธิ์ระบบก่อนรันผ่าน {summary.packageManagerLabel}
@@ -81,7 +93,11 @@ export function InstallConsentModal({
           <div className="space-y-2.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-semibold text-slate-700 dark:text-slate-300">
-                โปรแกรมที่จะติดตั้ง ({summary.totalCount} รายการ)
+                {allUpdates
+                  ? `โปรแกรมที่จะอัปเดต (${summary.totalCount} รายการ)`
+                  : isMixed
+                    ? `รายการที่จะดำเนินการ (${summary.totalCount} รายการ · อัปเดต ${updateCount}, ติดตั้งใหม่ ${summary.totalCount - updateCount})`
+                    : `โปรแกรมที่จะติดตั้ง (${summary.totalCount} รายการ)`}
               </span>
               <span className="text-slate-500 dark:text-slate-400">
                 ดาวน์โหลดตรงจากคลังทางการ
@@ -89,26 +105,56 @@ export function InstallConsentModal({
             </div>
 
             <ul className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-50/50 dark:bg-slate-900/40 max-h-52 overflow-y-auto">
-              {tools.map((tool) => (
-                <li key={tool.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <ToolEmblem iconKey={tool.iconKey} accentColor={tool.accentColor} size="sm" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                        {tool.name}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                        โดย {tool.developer} · {tool.license}
-                      </p>
+              {tools.map((tool) => {
+                const isUpdate = installedSet.has(tool.id);
+                return (
+                  <li key={tool.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ToolEmblem iconKey={tool.iconKey} accentColor={tool.accentColor} size="sm" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                            {tool.name}
+                          </p>
+                          {isUpdate ? (
+                            <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-semibold shrink-0">
+                              อัปเดต
+                            </span>
+                          ) : isMixed ? (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 text-[10px] font-semibold shrink-0">
+                              ติดตั้งใหม่
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                          โดย {tool.developer} · {tool.license}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <code className="hidden sm:inline-block max-w-[240px] truncate px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-300 shrink-0">
-                    {tool.downloads[selectedOS].packageManager}
-                  </code>
-                </li>
-              ))}
+                    <code className="hidden sm:inline-block max-w-[240px] truncate px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-300 shrink-0">
+                      {tool.downloads[selectedOS].packageManager}
+                      {isUpdate ? ' upgrade' : ''}
+                    </code>
+                  </li>
+                );
+              })}
             </ul>
           </div>
+
+          {/* Sequential Queue Notice when appending while another job is running */}
+          {isAppendingToQueue && (
+            <div
+              data-testid="install-consent-queue-notice"
+              className="p-3.5 rounded-xl bg-blue-50/90 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/70 flex items-start gap-2.5 text-xs text-blue-950 dark:text-blue-200 leading-relaxed"
+            >
+              <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+              <span>
+                ขณะนี้มีโปรแกรมอื่นกำลังทำงานอยู่ รายการเหล่านี้จะถูก{' '}
+                <strong>เพิ่มเข้าคิวต่อท้ายตามลำดับ</strong>{' '}
+                และเริ่มทำงานอัตโนมัติเมื่อโปรแกรมก่อนหน้าเสร็จสิ้น เพื่อป้องกันไฟล์และการติดตั้งขัดกัน
+              </span>
+            </div>
+          )}
 
           {/* OS Permission Transparency Notice */}
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200/90 dark:border-slate-800 space-y-2">
@@ -204,8 +250,20 @@ export function InstallConsentModal({
               onClick={() => onConfirm(tools.map((t) => t.id))}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap cursor-pointer"
             >
-              <Zap className="w-3.5 h-3.5" />
-              <span>ยืนยันและเริ่มติดตั้ง ({summary.totalCount})</span>
+              {allUpdates ? <RefreshCw className="w-3.5 h-3.5" /> : <Zap className="w-3.5 h-3.5" />}
+              <span>
+                {isAppendingToQueue
+                  ? allUpdates
+                    ? `ยืนยันและเพิ่มเข้าคิวอัปเดต (${summary.totalCount})`
+                    : isMixed
+                      ? `ยืนยันและเพิ่มเข้าคิว (${summary.totalCount})`
+                      : `ยืนยันและเพิ่มเข้าคิวติดตั้ง (${summary.totalCount})`
+                  : allUpdates
+                    ? `ยืนยันและเริ่มอัปเดต (${summary.totalCount})`
+                    : isMixed
+                      ? `ยืนยันติดตั้ง / อัปเดต (${summary.totalCount})`
+                      : `ยืนยันและเริ่มติดตั้ง (${summary.totalCount})`}
+              </span>
             </button>
           </div>
         </div>

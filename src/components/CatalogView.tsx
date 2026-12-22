@@ -10,7 +10,13 @@ import {
   Wrench,
 } from 'lucide-react';
 import { COMPLEXITY_META } from '../data/categories';
-import type { InstallComplexity, ITTool, PlatformOS, StarterPack } from '../types/toolkit';
+import type {
+  InstallComplexity,
+  ITTool,
+  PlatformOS,
+  StarterPack,
+  ToolUpdateInfo,
+} from '../types/toolkit';
 import { getPlatformDownload } from '../utils/toolkitLogic';
 import { PlatformIcon, ToolEmblem } from './ToolEmblem';
 
@@ -24,6 +30,7 @@ interface CatalogViewProps {
   favorites: string[];
   installedIds: string[];
   installedVersions: Record<string, string>;
+  availableUpdates?: Record<string, ToolUpdateInfo>;
   queueIds: string[];
   onSelectTool: (toolId: string) => void;
   onSelectComplexity: (value: 'all' | InstallComplexity) => void;
@@ -51,6 +58,7 @@ export function CatalogView({
   favorites,
   installedIds,
   installedVersions,
+  availableUpdates = {},
   queueIds,
   onSelectTool,
   onSelectComplexity,
@@ -299,6 +307,11 @@ export function CatalogView({
                               ) : null}
                             </span>
                           </span>
+                          {availableUpdates[tool.id] && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-semibold">
+                              มีอัปเดต
+                            </span>
+                          )}
                         </>
                       )}
                     </div>
