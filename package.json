@@ -1,7 +1,7 @@
 {
   "name": "multi-it-tool",
   "private": true,
-  "version": "1.11.1",
+  "version": "1.11.2",
   "description": "Multi IT Tool (MIT) — ศูนย์รวมเครื่องมือ คู่มือติดตั้ง และระบบติดตั้งอัตโนมัติสำหรับนักศึกษาสายไอที (Full-Stack Rust + Tauri v2)",
   "type": "module",
   "scripts": {
@@ -14,9 +14,9 @@
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:run": "tauri dev",
-    "desktop:build": "tauri build",
-    "desktop:win": "tauri build --bundles nsis",
-    "desktop:mac": "tauri build --bundles dmg,app"
+    "desktop:build": "node scripts/run-tauri-release.mjs build",
+    "desktop:win": "node scripts/run-tauri-release.mjs build --bundles nsis",
+    "desktop:mac": "node scripts/run-tauri-release.mjs build --bundles dmg,app"
   },
   "dependencies": {},
   "devDependencies": {

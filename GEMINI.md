@@ -39,6 +39,7 @@ Every time code, features, tools, fixes, or UI text are modified or added, you *
 - `1.10.1` — Tuned default desktop window to centered `1160x720` (`minHeight: 640`, `center: true`) and refined sidebar/header vertical density so all 10 categories fit cleanly
 - `1.11.0` — Migrated entire Frontend UI and business logic to Full-Stack Rust (`crates/mit-core` + `crates/mit-ui` Leptos 0.7 CSR WebAssembly), pruned JS runtime dependencies, tuned Cargo release profiles, and moved dev/preview port from `3000` to `1420`
 - `1.11.1` — Hardened Full-Rust app (P0–P2): isolated Tauri identifier (`com.mit.multiittool.rust`), local-timezone Thai scan timestamps, strict System Check parser (no prose false positives), backend cancel race guard + overall timeout + cancellable `winget list`, streaming multi-byte UTF-8 & UTF-16LE decoding, non-destructive update-check errors & accurate error progress, version normalization, fine-grained `<For>`/Memo reactivity, modal focus trap/restore, keyboard/menu A11y, zero-FOUC theme init, opt-in VS Code/Cursor deep-clean warning, and 0 clippy warnings
+- `1.11.2` — Disk cache, WASM & asset size optimization: tuned root `[profile.release]` (`opt-level = "z"`, keeping `strip = false` for `wasm-bindgen` `target_features` compatibility), disabled incremental caching on release builds (`CARGO_INCREMENTAL=0`), added optional `wasm-opt -Oz` hook & `sourcemap: false` guard, and optimized `public/icons/devicons/linux.svg` from 189.4 KB (712 paths) to 14.0 KB (60 paths)
 
 ---
 

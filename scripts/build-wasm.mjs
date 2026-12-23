@@ -5,8 +5,13 @@ import path from 'node:path';
 const ROOT = process.cwd();
 const isRelease = process.argv.includes('--release');
 
-function run(cmd, args) {
-  execFileSync(cmd, args, { cwd: ROOT, stdio: 'inherit', shell: false });
+function run(cmd, args, extraEnv = {}) {
+  execFileSync(cmd, args, {
+    cwd: ROOT,
+    stdio: 'inherit',
+    shell: false,
+    env: { ...process.env, ...extraEnv },
+  });
 }
 
 function readOutput(cmd, args) {
@@ -64,19 +69,62 @@ function ensureWasmBindgenCli(expectedVersion) {
   ]);
 }
 
+function tryRunWasmOpt(wasmFile) {
+  const version = readOutput('wasm-opt', ['--version']);
+  if (!version) {
+    console.log(
+      '[mit-wasm] wasm-opt not found in PATH; skipping optional -Oz pass (install Binaryen to shrink WASM further).'
+    );
+    return;
+  }
+
+  const beforeBytes = fs.statSync(wasmFile).size;
+  const tmpOut = `${wasmFile}.opt`;
+  console.log(`[mit-wasm] Optimizing with ${version} (-Oz)...`);
+  try {
+    run('wasm-opt', [
+      '-Oz',
+      '--enable-bulk-memory',
+      '--enable-nontrapping-float-to-int',
+      '--enable-sign-ext',
+      '--enable-mutable-globals',
+      '-o',
+      tmpOut,
+      wasmFile,
+    ]);
+    const afterBytes = fs.statSync(tmpOut).size;
+    fs.renameSync(tmpOut, wasmFile);
+    const savedKb = ((beforeBytes - afterBytes) / 1024).toFixed(1);
+    console.log(
+      `[mit-wasm] wasm-opt -Oz: ${(beforeBytes / 1024).toFixed(1)} KB -> ${(afterBytes / 1024).toFixed(1)} KB (saved ${savedKb} KB)`
+    );
+  } catch (err) {
+    fs.rmSync(tmpOut, { force: true });
+    throw err;
+  }
+}
+
 function main() {
   ensureWasmTarget();
 
   const profileArgs = isRelease ? ['--release'] : ['--profile', 'wasm-dev'];
   const targetDirName = isRelease ? 'release' : 'wasm-dev';
+  const cargoEnv = isRelease ? { CARGO_INCREMENTAL: '0' } : {};
 
-  console.log(`[mit-wasm] Building mit-ui (${targetDirName})...`);
-  run('cargo', ['build', '-p', 'mit-ui', '--target', 'wasm32-unknown-unknown', ...profileArgs]);
+  console.log(
+    `[mit-wasm] Building mit-ui (${targetDirName}${isRelease ? ', CARGO_INCREMENTAL=0' : ''})...`
+  );
+  run(
+    'cargo',
+    ['build', '-p', 'mit-ui', '--target', 'wasm32-unknown-unknown', ...profileArgs],
+    cargoEnv
+  );
 
   const wbVersion = getLockedWasmBindgenVersion();
   ensureWasmBindgenCli(wbVersion);
 
   const outDir = path.join(ROOT, 'src', 'pkg');
+  // Wipe outDir cleanly so stale wasm-dev or source-map artifacts never enter production dist/
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
 
@@ -100,8 +148,20 @@ function main() {
     wasmPath,
   ]);
 
+  // Remove any accidental .map files in production output
+  if (isRelease) {
+    for (const entry of fs.readdirSync(outDir)) {
+      if (entry.endsWith('.map')) {
+        fs.rmSync(path.join(outDir, entry), { force: true });
+      }
+    }
+  }
+
   const bgWasm = path.join(outDir, 'mit_ui_bg.wasm');
   if (fs.existsSync(bgWasm)) {
+    if (isRelease) {
+      tryRunWasmOpt(bgWasm);
+    }
     const sizeKb = (fs.statSync(bgWasm).size / 1024).toFixed(1);
     console.log(`[mit-wasm] Generated ${bgWasm} (${sizeKb} KB)`);
   }

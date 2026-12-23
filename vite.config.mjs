@@ -6,6 +6,7 @@ export default defineConfig({
   plugins: [tailwindcss()],
   build: {
     target: 'esnext',
+    sourcemap: false,
   },
   server: {
     port: 1420,
