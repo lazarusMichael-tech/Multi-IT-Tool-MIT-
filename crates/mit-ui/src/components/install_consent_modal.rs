@@ -3,7 +3,9 @@ use leptos::prelude::*;
 use mit_core::catalog_data::find_tool;
 use mit_core::compliance::analyze_install_consent;
 use mit_core::install_progress::get_os_display_name;
+use mit_core::toolkit_logic::get_upgrade_cli_command;
 use mit_core::types::{DetectedHostOS, ITTool, PlatformOS};
+use crate::components::focus_trap::use_modal_focus_trap;
 use crate::icons::{EmblemSize, ToolEmblem, UiIcon};
 
 #[component]
@@ -18,6 +20,14 @@ pub fn InstallConsentModal(
     on_open_compliance: Callback<()>,
 ) -> impl IntoView {
     let accepted_security_terms = RwSignal::new(false);
+    let dialog_ref = NodeRef::<leptos::html::Div>::new();
+    let is_open = Signal::derive(move || {
+        pending_tool_ids
+            .get()
+            .map(|ids| ids.iter().any(|id| find_tool(id).is_some()))
+            .unwrap_or(false)
+    });
+    use_modal_focus_trap(is_open, dialog_ref);
 
     Effect::new(move |_| {
         let _ = pending_tool_ids.get();
@@ -87,8 +97,10 @@ pub fn InstallConsentModal(
 
             view! {
                 <div
+                    node_ref=dialog_ref
+                    tabindex="-1"
                     data-testid="install-consent-modal"
-                    class="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-[2px]"
+                    class="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-[2px] focus:outline-none"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="install-consent-title"
@@ -127,11 +139,13 @@ pub fn InstallConsentModal(
                                 <ul class="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-slate-50/50 dark:bg-slate-900/40 max-h-52 overflow-y-auto">
                                     {tools.iter().map(|tool| {
                                         let is_upd = installed_set.contains(tool.id);
-                                        let pm_str = format!(
-                                            "{}{}",
-                                            tool.downloads.get(os).package_manager.as_str(),
-                                            if is_upd { " upgrade" } else { "" }
-                                        );
+                                        let raw_cli = tool.downloads.get(os).cli_command;
+                                        let full_cmd = if is_upd {
+                                            get_upgrade_cli_command(raw_cli)
+                                        } else {
+                                            raw_cli.to_string()
+                                        };
+                                        let full_cmd_title = full_cmd.clone();
                                         view! {
                                             <li class="px-3.5 py-2.5 flex items-center justify-between gap-3">
                                                 <div class="flex items-center gap-2.5 min-w-0">
@@ -152,8 +166,11 @@ pub fn InstallConsentModal(
                                                         </p>
                                                     </div>
                                                 </div>
-                                                <code class="hidden sm:inline-block max-w-[240px] truncate px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-300 shrink-0">
-                                                    {pm_str}
+                                                <code
+                                                    title=full_cmd_title
+                                                    class="hidden sm:inline-block max-w-[300px] truncate px-2 py-1 rounded bg-slate-100 dark:bg-slate-800 font-mono text-[11px] text-slate-600 dark:text-slate-300 shrink-0"
+                                                >
+                                                    {full_cmd}
                                                 </code>
                                             </li>
                                         }

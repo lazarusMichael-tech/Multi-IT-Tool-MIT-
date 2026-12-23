@@ -1,5 +1,5 @@
 use leptos::prelude::*;
-use crate::bridge::{copy_to_clipboard, set_timeout};
+use crate::bridge::{copy_to_clipboard, schedule_timeout, TimeoutHandle};
 use crate::icons::UiIcon;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,13 +17,19 @@ pub fn CopyButton(
     #[prop(default = CopyVariant::Subtle)] variant: CopyVariant,
 ) -> impl IntoView {
     let copied = RwSignal::new(false);
+    let reset_timer: StoredValue<Option<TimeoutHandle>, LocalStorage> = StoredValue::new_local(None);
+
+    on_cleanup(move || {
+        let _ = reset_timer.try_update_value(|slot| *slot = None);
+    });
 
     let on_click = move |_| {
         copy_to_clipboard(&text.get_untracked());
         copied.set(true);
-        set_timeout(1800, move || {
-            copied.set(false);
+        let handle = schedule_timeout(1800, move || {
+            let _ = copied.try_set(false);
         });
+        let _ = reset_timer.try_update_value(|slot| *slot = handle);
     };
 
     let base = "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600";

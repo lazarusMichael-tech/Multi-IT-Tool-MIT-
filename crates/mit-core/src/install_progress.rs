@@ -350,19 +350,34 @@ pub fn parse_progress_from_output_line(
             };
         }
         let remainder = format!("{}{}", &clean_line[..ps], &clean_line[pe..]);
-        let rem_len = remainder.trim().len();
+        let rem_trimmed = remainder.trim();
+        let rem_len = rem_trimmed.len();
+        let is_bar_remainder = !rem_trimmed.is_empty()
+            && rem_trimmed.chars().all(|c| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        '#' | 'o' | 'O' | '█' | '░' | '▒' | '▓' | '■' | '□'
+                            | '=' | '-' | '>' | '<' | '|' | '[' | ']' | '(' | ')' | ':'
+                    )
+            });
         let has_dl_word = contains_ignore_ascii_case(&clean_line, "downloading")
             || contains_ignore_ascii_case(&clean_line, "progress")
             || clean_line.contains('#')
-            || clean_line.contains('o')
-            || clean_line.contains('O');
+            || is_bar_remainder;
         is_progress_only_line = is_progress_bar_only(&clean_line) || (has_dl_word && rem_len <= 16);
     }
 
     let lower = clean_line.to_lowercase();
+    let is_upgrade_already_installed_notice = lower.contains("trying to upgrade")
+        || lower.contains("found an existing")
+        || lower.contains("found existing")
+        || lower.contains("cannot")
+        || lower.contains("error")
+        || lower.contains("fail");
     if lower.contains("successfully installed")
-        || lower.contains("already installed")
         || lower.contains("was successfully installed")
+        || (lower.contains("already installed") && !is_upgrade_already_installed_notice)
     {
         candidate_progress = candidate_progress.max(98.0);
         next_phase = InstallPhase::Completed;
@@ -650,8 +665,39 @@ const THAI_MONTHS_SHORT: &[&str] = &[
     "ธ.ค.",
 ];
 
-pub fn format_relative_time_thai(iso_timestamp: &str, now_ms: i64) -> String {
-    let Some((ts, year, month, day)) = parse_iso_timestamp(iso_timestamp) else {
+/// Converts days since 1970-01-01 (Unix epoch) to proleptic Gregorian `(year, month, day)`.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    (year, m as u32, d as u32)
+}
+
+/// Converts UTC `epoch_ms` plus `tz_offset_minutes` (east of UTC, e.g. +420 for ICT UTC+7)
+/// into local `(year, month, day, hour, minute)`.
+fn epoch_ms_to_local_parts(epoch_ms: i64, tz_offset_minutes: i32) -> (i64, u32, u32, u32, u32) {
+    let local_secs = epoch_ms.div_euclid(1_000) + (tz_offset_minutes as i64) * 60;
+    let days = local_secs.div_euclid(86_400);
+    let secs_of_day = local_secs.rem_euclid(86_400);
+    let hour = (secs_of_day / 3_600) as u32;
+    let minute = ((secs_of_day % 3_600) / 60) as u32;
+    let (year, month, day) = civil_from_days(days);
+    (year, month, day, hour, minute)
+}
+
+pub fn format_relative_time_thai_with_offset(
+    iso_timestamp: &str,
+    now_ms: i64,
+    tz_offset_minutes: i32,
+) -> String {
+    let Some((ts, _, _, _)) = parse_iso_timestamp(iso_timestamp) else {
         return "เมื่อสักครู่".to_string();
     };
 
@@ -671,27 +717,26 @@ pub fn format_relative_time_thai(iso_timestamp: &str, now_ms: i64) -> String {
         return "เมื่อวาน".to_string();
     }
 
+    let (year, month, day, _, _) = epoch_ms_to_local_parts(ts, tz_offset_minutes);
     let be_year = year + 543;
     let m_label = THAI_MONTHS_SHORT.get(month as usize).copied().unwrap_or("");
     format!("{day} {m_label} {be_year}")
 }
 
-pub fn format_scan_timestamp_thai(iso: Option<&str>) -> Option<String> {
+pub fn format_relative_time_thai(iso_timestamp: &str, now_ms: i64) -> String {
+    format_relative_time_thai_with_offset(iso_timestamp, now_ms, 0)
+}
+
+/// Formats an ISO-8601 timestamp into local Thai date & 24-hour time (`d ม.ค. พ.ศ. HH:MM`),
+/// shifting by `tz_offset_minutes` (minutes east of UTC, e.g. `+420` for UTC+7 ICT)
+/// so day/month/Buddhist-year rollovers around `00:00-06:59 ICT` are always accurate.
+pub fn format_scan_timestamp_thai(iso: Option<&str>, tz_offset_minutes: i32) -> Option<String> {
     let raw = iso?;
-    let (_, year, month, day) = parse_iso_timestamp(raw)?;
-    let s = raw.trim();
-    let hm = if s.len() >= 16 {
-        &s[11..16]
-    } else {
-        ""
-    };
+    let (epoch_ms, _, _, _) = parse_iso_timestamp(raw)?;
+    let (year, month, day, hour, minute) = epoch_ms_to_local_parts(epoch_ms, tz_offset_minutes);
     let be_year = year + 543;
     let m_label = THAI_MONTHS_SHORT.get(month as usize).copied().unwrap_or("");
-    if hm.is_empty() {
-        Some(format!("{day} {m_label} {be_year}"))
-    } else {
-        Some(format!("{day} {m_label} {be_year} {hm}"))
-    }
+    Some(format!("{day} {m_label} {be_year} {hour:02}:{minute:02}"))
 }
 
 pub fn build_history_entry_for_tool(

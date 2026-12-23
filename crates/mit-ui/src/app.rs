@@ -12,8 +12,8 @@ use mit_core::install_queue::{
     mark_tool_starting_in_job,
 };
 use mit_core::system_check::{
-    create_idle_install_job, reduce_install_progress_event, should_trigger_focus_rescan,
-    AUTO_RESCAN_COOLDOWN_MS,
+    create_idle_install_job, reduce_install_progress_event, sanitize_version_string,
+    should_trigger_focus_rescan, AUTO_RESCAN_COOLDOWN_MS,
 };
 use mit_core::toolkit_logic::{
     can_auto_install_tool_on_os, filter_tools, get_category_counts, toggle_id_in_list,
@@ -112,8 +112,13 @@ pub fn App() -> impl IntoView {
             .unwrap_or_else(|| vec!["vscode".to_string(), "git".to_string()]),
     );
     let installed_ids = RwSignal::new(load_json::<Vec<String>>(KEY_INSTALLED).unwrap_or_default());
-    let installed_versions =
-        RwSignal::new(load_json::<HashMap<String, String>>(KEY_INSTALLED_VERSIONS).unwrap_or_default());
+    let installed_versions = RwSignal::new(
+        load_json::<HashMap<String, String>>(KEY_INSTALLED_VERSIONS)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(k, v)| sanitize_version_string(&v).map(|sv| (k, sv)))
+            .collect::<HashMap<String, String>>(),
+    );
     let last_scanned_at = RwSignal::new(storage_get(KEY_LAST_SCAN_AT).filter(|s| !s.trim().is_empty()));
     let queue_ids = RwSignal::new(
         load_json::<Vec<String>>(KEY_QUEUE)
@@ -220,7 +225,12 @@ pub fn App() -> impl IntoView {
                     let next_versions: HashMap<String, String> = payload
                         .versions
                         .into_iter()
-                        .filter(|(k, _)| valid_set.contains(k.as_str()))
+                        .filter_map(|(k, v)| {
+                            if !valid_set.contains(k.as_str()) {
+                                return None;
+                            }
+                            sanitize_version_string(&v).map(|sv| (k, sv))
+                        })
                         .collect();
                     installed_ids.set(next_installed);
                     installed_versions.set(next_versions);
@@ -263,17 +273,19 @@ pub fn App() -> impl IntoView {
             let all_ids = all_ids.clone();
             spawn_local(async move {
                 if let Ok(payload) = check_available_updates(&all_ids).await {
-                    let valid_set: HashSet<&str> = IT_TOOLS.iter().map(|t| t.id).collect();
-                    let clean: HashMap<String, ToolUpdateInfo> = payload
-                        .updates
-                        .into_iter()
-                        .filter(|(id, info)| {
-                            valid_set.contains(id.as_str())
-                                && !info.available_version.trim().is_empty()
-                        })
-                        .collect();
-                    available_updates.set(clean);
-                    has_checked_updates.set(true);
+                    if payload.ok {
+                        let valid_set: HashSet<&str> = IT_TOOLS.iter().map(|t| t.id).collect();
+                        let clean: HashMap<String, ToolUpdateInfo> = payload
+                            .updates
+                            .into_iter()
+                            .filter(|(id, info)| {
+                                valid_set.contains(id.as_str())
+                                    && !info.available_version.trim().is_empty()
+                            })
+                            .collect();
+                        available_updates.set(clean);
+                        has_checked_updates.set(true);
+                    }
                 }
                 worker.try_update_value(|ws| ws.is_checking_updates = false);
                 is_checking_updates.set(false);
@@ -533,16 +545,33 @@ pub fn App() -> impl IntoView {
         enqueue_tasks.run((tasks, open_downloads));
     });
 
-    // Global "/" shortcut to focus search and Escape to close modals
+    // Global "/" shortcut to focus search and Escape to close topmost modal / mobile drawer
     {
         let on_keydown = Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
+            if ev.default_prevented() {
+                return;
+            }
             let key = ev.key();
-            if key == "/" {
-                let active_tag = web_sys::window()
+            if key == "/" && !ev.ctrl_key() && !ev.meta_key() && !ev.alt_key() {
+                let skip_target = web_sys::window()
                     .and_then(|w| w.document())
                     .and_then(|d| d.active_element())
-                    .map(|el| el.tag_name());
-                if !matches!(active_tag.as_deref(), Some("INPUT" | "TEXTAREA")) {
+                    .map(|el| {
+                        let tag = el.tag_name();
+                        matches!(tag.as_str(), "INPUT" | "TEXTAREA" | "SELECT")
+                            || el
+                                .dyn_ref::<web_sys::HtmlElement>()
+                                .map(|he| he.is_content_editable())
+                                .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                let any_modal_open = os_mismatch_req.get_untracked().is_some()
+                    || is_compliance_modal_open.get_untracked()
+                    || pending_uninstall_id.get_untracked().is_some()
+                    || pending_install_ids.get_untracked().is_some()
+                    || is_script_modal_open.get_untracked()
+                    || is_system_check_open.get_untracked();
+                if !skip_target && !any_modal_open {
                     ev.prevent_default();
                     if let Some(el) = search_input_ref.get() {
                         let _ = el.focus();
@@ -556,14 +585,14 @@ pub fn App() -> impl IntoView {
                 } else if pending_uninstall_id.get_untracked().is_some() {
                     pending_uninstall_id.set(None);
                 } else if pending_install_ids.get_untracked().is_some() {
+                    worker.try_update_value(|ws| ws.pending_open_downloads = false);
                     pending_install_ids.set(None);
-                } else {
-                    if is_script_modal_open.get_untracked() {
-                        is_script_modal_open.set(false);
-                    }
-                    if is_system_check_open.get_untracked() {
-                        is_system_check_open.set(false);
-                    }
+                } else if is_script_modal_open.get_untracked() {
+                    is_script_modal_open.set(false);
+                } else if is_system_check_open.get_untracked() {
+                    is_system_check_open.set(false);
+                } else if is_mobile_sidebar_open.get_untracked() {
+                    is_mobile_sidebar_open.set(false);
                 }
             }
         });
@@ -766,6 +795,7 @@ pub fn App() -> impl IntoView {
         if !get_tool_uninstall_policy(tool, sel).can_auto_uninstall {
             return;
         }
+        is_system_check_open.set(false);
         pending_uninstall_id.set(Some(tool_id));
     });
 
@@ -941,12 +971,34 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    let handle_open_system_check = Callback::new(move |_: ()| {
+        if pending_uninstall_id.get_untracked().is_some()
+            || pending_install_ids.get_untracked().is_some()
+            || os_mismatch_req.get_untracked().is_some()
+        {
+            return;
+        }
+        is_script_modal_open.set(false);
+        is_system_check_open.set(true);
+    });
+
+    let handle_open_script_builder = Callback::new(move |_: ()| {
+        if pending_uninstall_id.get_untracked().is_some()
+            || pending_install_ids.get_untracked().is_some()
+            || os_mismatch_req.get_untracked().is_some()
+        {
+            return;
+        }
+        is_system_check_open.set(false);
+        is_script_modal_open.set(true);
+    });
+
     let handle_run_native_scan = Callback::new(move |_: ()| {
         if is_native {
             trigger_native_scan.run(());
             trigger_update_check.run(());
         } else {
-            is_system_check_open.set(true);
+            handle_open_system_check.run(());
         }
     });
 
@@ -994,7 +1046,7 @@ pub fn App() -> impl IntoView {
     let handle_apply_starter_pack_open = Callback::new(move |pack_id: &'static str| {
         if let Some(pack) = STARTER_PACKS.iter().find(|p| p.id == pack_id) {
             queue_ids.set(pack.tool_ids.iter().map(|s| s.to_string()).collect());
-            is_script_modal_open.set(true);
+            handle_open_script_builder.run(());
         }
     });
 
@@ -1025,8 +1077,8 @@ pub fn App() -> impl IntoView {
                 on_select_os=handle_request_select_os
                 on_switch_to_host=handle_switch_to_host
                 on_open_downloads=handle_open_downloads
-                on_open_script_builder=Callback::new(move |_| is_script_modal_open.set(true))
-                on_open_system_check=Callback::new(move |_| is_system_check_open.set(true))
+                on_open_script_builder=handle_open_script_builder
+                on_open_system_check=handle_open_system_check
                 on_open_compliance=Callback::new(move |_| is_compliance_modal_open.set(true))
                 on_close_mobile=Callback::new(move |_| is_mobile_sidebar_open.set(false))
                 on_reset_home=handle_reset_home
@@ -1044,11 +1096,11 @@ pub fn App() -> impl IntoView {
                             <UiIcon name="menu" class="w-5 h-5" />
                         </button>
 
-                        <nav aria-label="ตำแหน่งหน้าปัจจุบัน" class="flex items-center gap-1.5 text-sm min-w-0">
+                        <nav aria-label="ตำแหน่งหน้าปัจจุบัน" class="flex items-center gap-1 text-sm min-w-0">
                             <button
                                 type="button"
                                 on:click=move |_| handle_reset_home.run(())
-                                class="font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 whitespace-nowrap shrink-0 cursor-pointer"
+                                class="px-2 py-1.5 -ml-2 rounded-lg font-semibold text-slate-900 dark:text-white hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
                             >
                                 "MIT"
                             </button>
@@ -1062,7 +1114,7 @@ pub fn App() -> impl IntoView {
                                             <button
                                                 type="button"
                                                 on:click=move |_| selected_tool_id.set(None)
-                                                class="hidden sm:inline text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                                                class="hidden sm:inline px-1.5 py-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/70 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
                                             >
                                                 {if view_kind == ActiveView::Downloads { "การดาวน์โหลดและการติดตั้ง" } else { tool.category_label }}
                                             </button>
@@ -1159,6 +1211,9 @@ pub fn App() -> impl IntoView {
                                         if active_category.get_untracked() != ToolCategoryId::All {
                                             active_category.set(ToolCategoryId::All);
                                         }
+                                        if complexity_filter.get_untracked().is_some() {
+                                            complexity_filter.set(None);
+                                        }
                                     }
                                 }
                                 placeholder="ค้นหาโปรแกรม หรือคำสั่ง... (/)"
@@ -1190,7 +1245,7 @@ pub fn App() -> impl IntoView {
 
                         <button
                             type="button"
-                            on:click=move |_| is_script_modal_open.set(true)
+                            on:click=move |_| handle_open_script_builder.run(())
                             class="hidden sm:inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
                         >
                             <UiIcon name="terminal-square" class="w-3.5 h-3.5" />
@@ -1256,7 +1311,7 @@ pub fn App() -> impl IntoView {
                                     on_cancel_tool=handle_cancel_tool
                                     on_remove_from_queue=handle_remove_from_queue
                                     on_clear_queue=Callback::new(move |_| queue_ids.set(Vec::new()))
-                                    on_open_script_builder=Callback::new(move |_| is_script_modal_open.set(true))
+                                    on_open_script_builder=handle_open_script_builder
                                     on_remove_history_entry=Callback::new(move |eid: String| {
                                         download_history.update(|list| list.retain(|e| e.id != eid));
                                     })
@@ -1283,7 +1338,7 @@ pub fn App() -> impl IntoView {
                                     on_toggle_favorite=handle_toggle_favorite
                                     on_toggle_queue=handle_toggle_queue
                                     on_apply_starter_pack=handle_apply_starter_pack_open
-                                    on_open_script_builder=Callback::new(move |_| is_script_modal_open.set(true))
+                                    on_open_script_builder=handle_open_script_builder
                                     on_clear_search=handle_reset_home
                                 />
                             }.into_any()

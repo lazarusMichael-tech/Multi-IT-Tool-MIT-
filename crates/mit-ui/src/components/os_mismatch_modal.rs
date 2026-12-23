@@ -1,6 +1,7 @@
 use leptos::prelude::*;
 use mit_core::install_progress::{get_os_display_name, get_platform_display_name};
 use mit_core::types::{DetectedHostOS, PlatformOS};
+use crate::components::focus_trap::use_modal_focus_trap;
 use crate::icons::{PlatformIcon, UiIcon};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +54,10 @@ pub fn OSMismatchConfirmModal(
     on_confirm_proceed: Callback<OsMismatchRequest>,
     on_switch_to_host: Callback<OsMismatchRequest>,
 ) -> impl IntoView {
+    let dialog_ref = NodeRef::<leptos::html::Div>::new();
+    let is_open = Signal::derive(move || request.get().is_some());
+    use_modal_focus_trap(is_open, dialog_ref);
+
     view! {
         {move || {
             let Some(req) = request.get() else {
@@ -64,6 +69,7 @@ pub fn OSMismatchConfirmModal(
             let host_platform = host.to_platform_os();
             let has_supported_host = host_platform.is_some();
             let is_native = req.is_native_mode();
+            let is_native_uninstall = matches!(req.action, OsMismatchAction::NativeUninstall { .. });
             let is_switch = req.is_switch_mode();
             let action_label = req.action_label().unwrap_or_else(|| "ดาวน์โหลดไฟล์".to_string());
             let req_proceed = req.clone();
@@ -91,8 +97,10 @@ pub fn OSMismatchConfirmModal(
 
             view! {
                 <div
+                    node_ref=dialog_ref
+                    tabindex="-1"
                     data-testid="os-mismatch-modal"
-                    class="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-[2px]"
+                    class="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-[2px] focus:outline-none"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="os-mismatch-title"
@@ -181,7 +189,11 @@ pub fn OSMismatchConfirmModal(
                                                 {format!(" ซึ่งไม่ตรงกับระบบปฏิบัติการของเครื่องนี้ ({host_label})")}
                                             </p>
                                             <p>
-                                                "การติดตั้งโปรแกรมอัตโนมัติลงในเครื่องจำเป็นต้องใช้ชุดคำสั่งที่ตรงกับระบบ "
+                                                {if is_native_uninstall {
+                                                    "การถอนการติดตั้งโปรแกรมอัตโนมัติออกจากเครื่องจำเป็นต้องใช้ชุดคำสั่งที่ตรงกับระบบ "
+                                                } else {
+                                                    "การติดตั้งโปรแกรมอัตโนมัติลงในเครื่องจำเป็นต้องใช้ชุดคำสั่งที่ตรงกับระบบ "
+                                                }}
                                                 <strong class="font-semibold text-slate-900 dark:text-white">{host_label}</strong>
                                                 " เท่านั้นเพื่อความปลอดภัยและความเข้ากันได้ของระบบ"
                                             </p>

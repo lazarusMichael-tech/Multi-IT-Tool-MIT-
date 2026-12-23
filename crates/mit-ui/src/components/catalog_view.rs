@@ -77,7 +77,7 @@ pub fn CatalogView(
                         <button
                             type="button"
                             on:click=move |_| on_open_script_builder.run(())
-                            class="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap cursor-pointer"
+                            class="inline-flex items-center px-2.5 py-1.5 -mr-2.5 rounded-lg text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 hover:underline transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
                         >
                             {format!("ดูทั้งหมด {} ชุด →", STARTER_PACKS.len())}
                         </button>
@@ -154,24 +154,27 @@ pub fn CatalogView(
                 </span>
             </div>
 
-            {move || {
-                let list = tools.get();
-                if list.is_empty() {
-                    let is_fav_empty = category_label.get() == "รายการที่บันทึกไว้" && search_query.get().trim().is_empty();
-                    return view! {
+            <Show
+                when=move || !tools.with(|list| list.is_empty())
+                fallback=move || {
+                    let is_fav_empty = move || {
+                        category_label.get() == "รายการที่บันทึกไว้"
+                            && search_query.get().trim().is_empty()
+                    };
+                    view! {
                         <div
                             data-testid="empty-catalog-state"
                             class="py-16 px-6 text-center rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-4"
                         >
                             <div class="w-12 h-12 mx-auto rounded-xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-400">
-                                <UiIcon name=if is_fav_empty { "layers" } else { "search-x" } class="w-6 h-6" />
+                                {move || view! { <UiIcon name=if is_fav_empty() { "layers" } else { "search-x" } class="w-6 h-6" /> }}
                             </div>
                             <div class="space-y-1 max-w-md mx-auto">
                                 <h2 class="text-base font-semibold text-slate-900 dark:text-white">
-                                    {if is_fav_empty { "ยังไม่มีโปรแกรมที่บันทึกไว้" } else { "ไม่พบโปรแกรมหรือคำสั่งที่ตรงกับเงื่อนไข" }}
+                                    {move || if is_fav_empty() { "ยังไม่มีโปรแกรมที่บันทึกไว้" } else { "ไม่พบโปรแกรมหรือคำสั่งที่ตรงกับเงื่อนไข" }}
                                 </h2>
                                 <p class="text-sm text-slate-600 dark:text-slate-400">
-                                    {if is_fav_empty {
+                                    {move || if is_fav_empty() {
                                         "กดไอคอนบุ๊กมาร์กบนโปรแกรมที่ใช้บ่อย เพื่อกลับมาเปิดดูคำสั่งและดาวน์โหลดได้เร็วขึ้น"
                                     } else {
                                         "ลองล้างตัวกรองหรือค้นหาด้วยชื่อโปรแกรม เช่น Docker, Flutter, Burp Suite, XAMPP"
@@ -186,44 +189,44 @@ pub fn CatalogView(
                                 "แสดงโปรแกรมทั้งหมด"
                             </button>
                         </div>
-                    }.into_any();
+                    }
                 }
-
-                let os = selected_os.get();
-                let favs = favorites.get();
-                let installed = installed_ids.get();
-                let versions = installed_versions.get();
-                let updates = available_updates.get();
-                let queue = queue_ids.get();
-
-                view! {
-                    <section aria-label="รายการโปรแกรม">
-                        <div data-testid="tool-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                            {list.into_iter().map(|tool| {
-                                let tid = tool.id.to_string();
-                                let tid_fav = tid.clone();
-                                let tid_q = tid.clone();
-                                let tid_open = tid.clone();
-                                let tid_open2 = tid.clone();
-                                let platform = get_platform_download(tool, os);
-                                let is_favorite = favs.iter().any(|f| f == tool.id);
-                                let is_installed = installed.iter().any(|i| i == tool.id);
-                                let is_in_queue = queue.iter().any(|q| q == tool.id);
-                                let install_steps_count = tool.detailed_install.get(os).steps.len();
+            >
+                <section aria-label="รายการโปรแกรม">
+                    <div data-testid="tool-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                        <For
+                            each=move || tools.get()
+                            key=|tool| tool.id
+                            children=move |tool: &'static ITTool| {
+                                let tool_id = tool.id;
                                 let complexity_info = complexity_meta(tool.install_complexity);
-                                let ver_opt = versions.get(tool.id).cloned();
-                                let has_update = updates.contains_key(tool.id);
+                                let is_favorite = Memo::new(move |_| {
+                                    favorites.with(|favs| favs.iter().any(|f| f == tool_id))
+                                });
+                                let is_installed = Memo::new(move |_| {
+                                    installed_ids.with(|inst| inst.iter().any(|i| i == tool_id))
+                                });
+                                let is_in_queue = Memo::new(move |_| {
+                                    queue_ids.with(|q| q.iter().any(|item| item == tool_id))
+                                });
+                                let ver_opt = Memo::new(move |_| {
+                                    installed_versions.with(|m| m.get(tool_id).cloned())
+                                });
+                                let has_update = Memo::new(move |_| {
+                                    available_updates.with(|m| m.contains_key(tool_id))
+                                });
+                                let only_os = tool.supported_os.and_then(|s| (s.len() == 1).then_some(s[0]));
 
                                 view! {
                                     <article
-                                        data-testid=format!("tool-card-{}", tool.id)
+                                        data-testid=format!("tool-card-{tool_id}")
                                         class="group relative flex flex-col justify-between p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 transition-colors duration-150"
                                     >
                                         <div class="space-y-3.5">
                                             <div class="flex items-start justify-between gap-3">
                                                 <button
                                                     type="button"
-                                                    on:click=move |_| on_select_tool.run(tid_open.clone())
+                                                    on:click=move |_| on_select_tool.run(tool_id.to_string())
                                                     class="flex items-center gap-3.5 text-left min-w-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 rounded-lg"
                                                 >
                                                     <ToolEmblem icon_key=tool.icon_key size=EmblemSize::Md />
@@ -232,27 +235,32 @@ pub fn CatalogView(
                                                             {tool.name}
                                                         </h3>
                                                         <p class="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                                            {format!("{} · {}", tool.category_label, platform.file_size)}
+                                                            {move || {
+                                                                let platform = get_platform_download(tool, selected_os.get());
+                                                                format!("{} · {}", tool.category_label, platform.file_size)
+                                                            }}
                                                         </p>
                                                     </div>
                                                 </button>
 
                                                 <button
                                                     type="button"
-                                                    on:click=move |_| on_toggle_favorite.run(tid_fav.clone())
-                                                    aria-label=if is_favorite {
+                                                    on:click=move |_| on_toggle_favorite.run(tool_id.to_string())
+                                                    aria-label=move || if is_favorite.get() {
                                                         format!("นำ {} ออกจากรายการที่บันทึกไว้", tool.name)
                                                     } else {
                                                         format!("บันทึก {} ไว้ในรายการโปรด", tool.name)
                                                     }
-                                                    aria-pressed=is_favorite.to_string()
-                                                    class=if is_favorite {
+                                                    aria-pressed=move || is_favorite.get().to_string()
+                                                    class=move || if is_favorite.get() {
                                                         "p-2 -mr-1.5 -mt-1 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/50"
                                                     } else {
                                                         "p-2 -mr-1.5 -mt-1 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                                                     }
                                                 >
-                                                    <UiIcon name=if is_favorite { "bookmark-filled" } else { "bookmark" } class="w-4 h-4" />
+                                                    {move || view! {
+                                                        <UiIcon name=if is_favorite.get() { "bookmark-filled" } else { "bookmark" } class="w-4 h-4" />
+                                                    }}
                                                 </button>
                                             </div>
 
@@ -266,7 +274,9 @@ pub fn CatalogView(
                                                         <span class="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400 font-medium">
                                                             <UiIcon name="wrench" class="w-3.5 h-3.5 shrink-0" />
                                                             <span>{complexity_info.short_label}</span>
-                                                            <span class="font-mono tabular-nums">{format!("({install_steps_count} ขั้น)")}</span>
+                                                            <span class="font-mono tabular-nums">
+                                                                {move || format!("({} ขั้น)", tool.detailed_install.get(selected_os.get()).steps.len())}
+                                                            </span>
                                                         </span>
                                                     }.into_any()
                                                 } else {
@@ -274,59 +284,59 @@ pub fn CatalogView(
                                                 }}
                                                 <span aria-hidden="true">"·"</span>
                                                 <span class="font-mono tabular-nums">{format!("{} คำสั่ง", tool.commands.len())}</span>
-                                                {tool.supported_os.and_then(|s| (s.len() == 1).then_some(s[0])).map(|only_os| view! {
+                                                {only_os.map(|os_only| view! {
                                                     <>
                                                         <span aria-hidden="true">"·"</span>
                                                         <span class="text-slate-600 dark:text-slate-300 font-medium">
-                                                            {if only_os == PlatformOS::Macos { "เฉพาะ macOS" } else { "เฉพาะ Windows" }}
+                                                            {if os_only == PlatformOS::Macos { "เฉพาะ macOS" } else { "เฉพาะ Windows" }}
                                                         </span>
                                                     </>
                                                 })}
-                                                {is_installed.then(|| view! {
-                                                    <>
-                                                        <span aria-hidden="true">"·"</span>
-                                                        <span class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-                                                            <UiIcon name="check-circle" class="w-3.5 h-3.5 shrink-0" />
-                                                            <span>
-                                                                "ติดตั้งแล้ว"
-                                                                {ver_opt.as_ref().map(|v| view! {
-                                                                    <span class="font-mono tabular-nums ml-1">{v.clone()}</span>
-                                                                })}
-                                                            </span>
+                                                <Show when=move || is_installed.get()>
+                                                    <span aria-hidden="true">"·"</span>
+                                                    <span class="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                                                        <UiIcon name="check-circle" class="w-3.5 h-3.5 shrink-0" />
+                                                        <span>
+                                                            "ติดตั้งแล้ว"
+                                                            {move || ver_opt.get().map(|v| view! {
+                                                                <span class="font-mono tabular-nums ml-1">{v}</span>
+                                                            })}
                                                         </span>
-                                                        {has_update.then(|| view! {
-                                                            <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-semibold">
-                                                                "มีอัปเดต"
-                                                            </span>
-                                                        })}
-                                                    </>
-                                                })}
+                                                    </span>
+                                                    <Show when=move || has_update.get()>
+                                                        <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300 text-[10px] font-semibold">
+                                                            "มีอัปเดต"
+                                                        </span>
+                                                    </Show>
+                                                </Show>
                                             </div>
                                         </div>
 
                                         <div class="mt-5 pt-3.5 border-t border-slate-100 dark:border-slate-800/90 flex items-center justify-between gap-2">
                                             <button
                                                 type="button"
-                                                on:click=move |_| on_toggle_queue.run(tid_q.clone())
-                                                aria-label=if is_in_queue {
+                                                on:click=move |_| on_toggle_queue.run(tool_id.to_string())
+                                                aria-label=move || if is_in_queue.get() {
                                                     format!("นำ {} ออกจากคิวสคริปต์ติดตั้ง", tool.name)
                                                 } else {
                                                     format!("เพิ่ม {} เข้าคิวสคริปต์ติดตั้ง", tool.name)
                                                 }
-                                                aria-pressed=is_in_queue.to_string()
-                                                class=if is_in_queue {
+                                                aria-pressed=move || is_in_queue.get().to_string()
+                                                class=move || if is_in_queue.get() {
                                                     "inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
                                                 } else {
                                                     "inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                                                 }
                                             >
-                                                <UiIcon name=if is_in_queue { "check" } else { "plus" } class="w-3.5 h-3.5" />
-                                                <span>{if is_in_queue { "อยู่ในคิวแล้ว" } else { "เพิ่มลงสคริปต์" }}</span>
+                                                {move || view! {
+                                                    <UiIcon name=if is_in_queue.get() { "check" } else { "plus" } class="w-3.5 h-3.5" />
+                                                }}
+                                                <span>{move || if is_in_queue.get() { "อยู่ในคิวแล้ว" } else { "เพิ่มลงสคริปต์" }}</span>
                                             </button>
 
                                             <button
                                                 type="button"
-                                                on:click=move |_| on_select_tool.run(tid_open2.clone())
+                                                on:click=move |_| on_select_tool.run(tool_id.to_string())
                                                 aria-label=format!("เปิดดู {} — ดาวน์โหลด วิธีติดตั้ง และคำสั่ง", tool.name)
                                                 class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-lg transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
                                             >
@@ -336,11 +346,11 @@ pub fn CatalogView(
                                         </div>
                                     </article>
                                 }
-                            }).collect_view()}
-                        </div>
-                    </section>
-                }.into_any()
-            }}
+                            }
+                        />
+                    </div>
+                </section>
+            </Show>
         </div>
     }
 }

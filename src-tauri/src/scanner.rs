@@ -1092,12 +1092,59 @@ fn expand_env_path(raw_path: &str) -> String {
     out
 }
 
-/// Decodes stdout/stderr safely, stripping null bytes (common in `wsl.exe -l -q` UTF-16LE output)
-/// and UTF-8 BOM characters.
+/// Decodes stdout/stderr safely, supporting UTF-16LE (BOM `FF FE` or null-byte heuristic
+/// such as `wsl.exe -l -q`), UTF-16BE (`FE FF`), UTF-8 with optional BOM, and stripping stray NUL/BOM.
 pub fn decode_command_output(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes)
-        .replace('\0', "")
-        .replace('\u{feff}', "")
+    if bytes.is_empty() {
+        return String::new();
+    }
+
+    // Explicit UTF-16LE BOM
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units)
+            .replace(['\0', '\u{feff}'], "")
+            .trim()
+            .to_string();
+    }
+
+    // Explicit UTF-16BE BOM
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units)
+            .replace(['\0', '\u{feff}'], "")
+            .trim()
+            .to_string();
+    }
+
+    let body = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+
+    // Heuristic for BOM-less UTF-16LE (common in Windows `wsl.exe -l -q`):
+    // even byte count with predominantly NUL bytes at odd indices.
+    if body.len() >= 2 && body.len() % 2 == 0 {
+        let pairs = body.len() / 2;
+        let odd_nulls = body.iter().skip(1).step_by(2).filter(|&&b| b == 0).count();
+        let even_nulls = body.iter().step_by(2).filter(|&&b| b == 0).count();
+        if odd_nulls > even_nulls && (odd_nulls * 4 >= pairs || (even_nulls == 0 && odd_nulls > 0)) {
+            let units: Vec<u16> = body
+                .chunks_exact(2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect();
+            return String::from_utf16_lossy(&units)
+                .replace(['\0', '\u{feff}'], "")
+                .trim()
+                .to_string();
+        }
+    }
+
+    String::from_utf8_lossy(body)
+        .replace(['\0', '\u{feff}'], "")
         .trim()
         .to_string()
 }
@@ -1329,7 +1376,7 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
                 run_command_safe(
                     "winget",
                     &["list", "--disable-interactivity", "--accept-source-agreements"],
-                    6000,
+                    12000,
                     &sem,
                 )
                 .await
@@ -1419,7 +1466,10 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
                 return None;
             }
 
-            let cli_version = if let Some((bin, args)) = probe.version_args {
+            let winget_version = winget_entry.and_then(|v| v.clone());
+            let version = if winget_version.is_some() {
+                winget_version
+            } else if let Some((bin, args)) = probe.version_args {
                 run_command_safe(bin, args, 2500, &sem).await.and_then(|out| {
                     let first_line = out.lines().next()?.trim();
                     if first_line.is_empty() {
@@ -1431,8 +1481,6 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
             } else {
                 None
             };
-
-            let version = cli_version.or_else(|| winget_entry.and_then(|v| v.clone()));
 
             Some((id, version))
         });
@@ -1491,6 +1539,23 @@ mod tests {
     fn decodes_utf16_null_bytes_from_wsl_output() {
         let raw = b"\xef\xbb\xbfU\0b\0u\0n\0t\0u\0\r\0\n\0";
         assert_eq!(decode_command_output(raw), "Ubuntu");
+
+        // Standard BOM-less UTF-16LE output from `wsl -l -q`
+        let wsl_le: Vec<u8> = "Ubuntu-24.04\r\nkali-linux\r\n"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        assert_eq!(decode_command_output(&wsl_le), "Ubuntu-24.04\r\nkali-linux");
+
+        // UTF-16LE with FF FE BOM including Thai text
+        let mut with_bom = vec![0xFFu8, 0xFEu8];
+        for u in "Ubuntu ภาษาไทย".encode_utf16() {
+            with_bom.extend_from_slice(&u.to_le_bytes());
+        }
+        assert_eq!(decode_command_output(&with_bom), "Ubuntu ภาษาไทย");
+
+        // Regular UTF-8 with Thai text
+        assert_eq!(decode_command_output("ทดสอบภาษาไทย".as_bytes()), "ทดสอบภาษาไทย");
     }
 
     #[test]

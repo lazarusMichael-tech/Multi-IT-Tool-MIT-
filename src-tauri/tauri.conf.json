@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Multi IT Tool",
-  "version": "1.11.0",
-  "identifier": "com.mit.multiittool",
+  "version": "1.11.1",
+  "identifier": "com.mit.multiittool.rust",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",

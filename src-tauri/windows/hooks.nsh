@@ -18,7 +18,7 @@
 
     ; Safety guard: never run RmDir /r if BUNDLEID is empty
     !if "${BUNDLEID}" != ""
-      ; Remove LocalAppData\com.mit.multiittool (WebView2 EBWebView cache + localStorage)
+      ; Remove LocalAppData\com.mit.multiittool.rust (${BUNDLEID} WebView2 EBWebView cache + localStorage)
       ${If} ${FileExists} "$LOCALAPPDATA\${BUNDLEID}\*.*"
         ; Give msedgewebview2.exe child processes a brief moment to release file locks
         Sleep 600
@@ -29,7 +29,7 @@
         ${EndIf}
       ${EndIf}
 
-      ; Remove AppData\Roaming\com.mit.multiittool (if ever created)
+      ; Remove AppData\Roaming\com.mit.multiittool.rust (${BUNDLEID}, if ever created)
       ${If} ${FileExists} "$APPDATA\${BUNDLEID}\*.*"
         RmDir /r "$APPDATA\${BUNDLEID}"
         ${If} ${FileExists} "$APPDATA\${BUNDLEID}\*.*"

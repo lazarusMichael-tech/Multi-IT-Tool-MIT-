@@ -80,6 +80,9 @@ pub struct ToolUpdateInfo {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheckPayload {
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
     pub os: &'static str,
     pub checked_at: String,
     pub updates: HashMap<String, ToolUpdateInfo>,
@@ -604,11 +607,10 @@ pub fn parse_winget_upgrade_output(
             continue;
         }
 
-        let lower = line.to_ascii_lowercase();
-        if lower.contains("upgrades available")
-            || lower.contains("package(s) have version numbers")
-        {
-            break;
+        // Skip separator lines from secondary tables (locale-independent: do not rely on
+        // English-only footer strings like "upgrades available" to stop scanning).
+        if line.len() >= 20 && line.chars().all(|c| c == '-') {
+            continue;
         }
 
         let tokens: Vec<&str> = line.split_whitespace().collect();
@@ -646,6 +648,10 @@ pub fn parse_winget_upgrade_output(
         } else {
             continue;
         };
+
+        if current_ver.trim().eq_ignore_ascii_case("unknown") {
+            continue;
+        }
 
         let Some(available_raw) = tokens.get(avail_idx) else {
             continue;
@@ -755,6 +761,8 @@ pub fn parse_brew_outdated_json(raw_json: &str) -> HashMap<String, ToolUpdateInf
 
 /// Performs a read-only check for available updates via `winget upgrade` / `brew outdated`.
 /// Never modifies the host system and never runs a shell.
+/// Returns `ok: false` with an explicit error on timeout, spawn error, or non-zero failure
+/// so the frontend preserves its previous `availableUpdates` instead of clearing them.
 pub async fn check_available_updates(
     state: &InstallerState,
     requested_ids: Option<Vec<String>>,
@@ -766,12 +774,36 @@ pub async fn check_available_updates(
     };
 
     let mut updates: HashMap<String, ToolUpdateInfo> = HashMap::new();
+    let mut ok = false;
+    let mut error: Option<String> = None;
 
     if cfg!(target_os = "macos") {
         let mut cmd = build_installer_command("brew", &["outdated", "--json=v2"]);
-        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            updates = parse_brew_outdated_json(&stdout);
+        match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
+            Ok(Ok(output)) => {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                if output.status.success() {
+                    if serde_json::from_str::<serde_json::Value>(&stdout).is_ok() {
+                        updates = parse_brew_outdated_json(&stdout);
+                        ok = true;
+                    } else {
+                        error = Some("ไม่สามารถอ่านผลลัพธ์ JSON จาก Homebrew ได้".to_string());
+                    }
+                } else {
+                    let code = output
+                        .status
+                        .code()
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "unknown".to_string());
+                    error = Some(format!("ตรวจสอบอัปเดต Homebrew ไม่สำเร็จ (exit code: {code})"));
+                }
+            }
+            Ok(Err(err)) => {
+                error = Some(missing_binary_hint("brew", &err));
+            }
+            Err(_) => {
+                error = Some("ตรวจสอบอัปเดต Homebrew เกินเวลาที่กำหนด (timeout 15 วินาที)".to_string());
+            }
         }
     } else {
         let mut cmd = build_installer_command(
@@ -782,22 +814,48 @@ pub async fn check_available_updates(
                 "--disable-interactivity",
             ],
         );
-        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let (parsed_updates, discovered_ids) = parse_winget_upgrade_output(&stdout);
-            state.record_discovered_winget_ids(discovered_ids);
-            updates = parsed_updates;
+        match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
+            Ok(Ok(output)) => {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let captured = vec![stdout.to_string(), stderr.to_string()];
+                let status_code = output.status.code();
+                if output.status.success()
+                    || is_already_up_to_date("winget", status_code, &captured)
+                    || is_winget_not_tracked("winget", status_code, &captured)
+                {
+                    let (parsed_updates, discovered_ids) = parse_winget_upgrade_output(&stdout);
+                    state.record_discovered_winget_ids(discovered_ids);
+                    updates = parsed_updates;
+                    ok = true;
+                } else {
+                    let code = status_code
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "unknown".to_string());
+                    error = Some(format!("ตรวจสอบอัปเดต winget ไม่สำเร็จ (exit code: {code})"));
+                }
+            }
+            Ok(Err(err)) => {
+                error = Some(missing_binary_hint("winget", &err));
+            }
+            Err(_) => {
+                error = Some("ตรวจสอบอัปเดต winget เกินเวลาที่กำหนด (timeout 15 วินาที)".to_string());
+            }
         }
     }
 
-    if let Some(ids) = requested_ids {
-        if !ids.is_empty() {
-            let allowed: HashSet<String> = ids.into_iter().collect();
-            updates.retain(|tool_id, _| allowed.contains(tool_id));
+    if ok {
+        if let Some(ids) = requested_ids {
+            if !ids.is_empty() {
+                let allowed: HashSet<String> = ids.into_iter().collect();
+                updates.retain(|tool_id, _| allowed.contains(tool_id));
+            }
         }
     }
 
     UpdateCheckPayload {
+        ok,
+        error,
         os: os_key,
         checked_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
         updates,
@@ -932,7 +990,7 @@ impl Drop for RunningJobGuard<'_> {
 }
 
 #[cfg(windows)]
-fn terminate_process_tree(pid: u32) {
+pub(crate) fn terminate_process_tree(pid: u32) {
     use std::os::windows::process::CommandExt;
     let _ = std::process::Command::new("taskkill")
         .args(["/F", "/T", "/PID", &pid.to_string()])
@@ -944,7 +1002,7 @@ fn terminate_process_tree(pid: u32) {
 }
 
 #[cfg(not(windows))]
-fn terminate_process_tree(_pid: u32) {
+pub(crate) fn terminate_process_tree(_pid: u32) {
     // Non-Windows cancellation terminates the spawned child via `tokio::select!` + `child.kill()`.
 }
 
@@ -960,6 +1018,18 @@ pub(crate) fn build_installer_command(bin: &str, args: &[&str]) -> TokioCommand 
     {
         use std::os::windows::process::CommandExt;
         std_cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+
+        // Ensure WinGet portable shims are visible even if installed after app launch
+        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            let winget_links = format!(r"{local_app_data}\Microsoft\WinGet\Links");
+            let current_path = std::env::var("PATH").unwrap_or_default();
+            if !current_path
+                .to_ascii_lowercase()
+                .contains(&winget_links.to_ascii_lowercase())
+            {
+                std_cmd.env("PATH", format!("{winget_links};{current_path}"));
+            }
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -1016,6 +1086,29 @@ struct ParsedOutputProgress {
     transferred_text: Option<String>,
     is_progress_only: bool,
     has_real_download_metric: bool,
+    download_metric_progress: Option<u8>,
+}
+
+/// Computes an honest error progress percentage reflecting actual transferred bytes/phase,
+/// preventing a failed install/uninstall from sticking at a misleading 98-99% red bar.
+pub(crate) fn compute_error_progress(
+    current_progress: u8,
+    current_phase: &str,
+    last_real_download_progress: Option<u8>,
+) -> u8 {
+    match current_phase {
+        "preparing" | "queued" => current_progress.min(15),
+        "downloading" | "verifying" => last_real_download_progress
+            .unwrap_or_else(|| current_progress.min(72))
+            .min(72),
+        "installing" => last_real_download_progress
+            .map(|dl| current_progress.min(85).max(dl))
+            .unwrap_or_else(|| current_progress.min(85)),
+        "uninstalling" => current_progress.min(75),
+        "cleaning" => current_progress.min(90),
+        "completed" => last_real_download_progress.unwrap_or(72).min(85),
+        _ => current_progress.min(85),
+    }
 }
 
 fn phase_status_message(phase: &'static str, action_label: &str) -> &'static str {
@@ -1085,6 +1178,7 @@ fn parse_installer_output_line(
     let mut transferred_text = None;
     let mut is_progress_only = false;
     let mut has_real_download_metric = false;
+    let mut download_metric_progress = None;
 
     if let Some(caps) = byte_ratio_re.captures(&clean_line) {
         let cur_val = caps[1].parse::<f64>().unwrap_or(0.0);
@@ -1095,7 +1189,8 @@ fn parse_installer_output_line(
 
         if total_bytes > 0.0 {
             let ratio = ((cur_val * byte_unit_factor(cur_unit)) / total_bytes).clamp(0.0, 1.0);
-            candidate = 10.0 + ratio * 62.0;
+            let dl_pct = (10.0 + ratio * 62.0).round().clamp(10.0, 72.0) as u8;
+            candidate = dl_pct as f64;
             next_phase = if matches!(prev_phase, "verifying" | "installing") {
                 prev_phase
             } else {
@@ -1104,21 +1199,24 @@ fn parse_installer_output_line(
             transferred_text = Some(format!("{} {} / {} {}", &caps[1], cur_unit, &caps[3], tot_unit));
             is_progress_only = true;
             has_real_download_metric = true;
+            download_metric_progress = Some(dl_pct);
         }
     } else if let Some(caps) = percent_re.captures(&clean_line) {
         let pct = caps[1].parse::<f64>().unwrap_or(-1.0);
         if (0.0..=100.0).contains(&pct) {
             let ratio = pct / 100.0;
             if prev_phase == "installing" {
-                candidate = 75.0 + ratio * 21.0;
+                candidate = 75.0 + ratio * 20.0;
                 next_phase = "installing";
             } else {
-                candidate = 10.0 + ratio * 62.0;
+                let dl_pct = (10.0 + ratio * 62.0).round().clamp(10.0, 72.0) as u8;
+                candidate = dl_pct as f64;
                 next_phase = if prev_phase == "verifying" {
                     "verifying"
                 } else {
                     "downloading"
                 };
+                download_metric_progress = Some(dl_pct);
             }
             has_real_download_metric = true;
             let without_pct = percent_re.replace_all(&clean_line, "");
@@ -1127,7 +1225,22 @@ fn parse_installer_output_line(
     }
 
     let lower = clean_line.to_ascii_lowercase();
-    if lower.contains("successfully uninstalled") {
+    let is_upgrade_already_installed_notice = lower.contains("trying to upgrade")
+        || lower.contains("found an existing")
+        || lower.contains("found existing")
+        || lower.contains("cannot")
+        || lower.contains("error")
+        || lower.contains("fail");
+    let is_explicit_error_line = lower.contains("installer hash does not match")
+        || lower.contains("download failed")
+        || lower.contains("installer failed")
+        || lower.contains("installation failed")
+        || lower.contains("failed with exit code");
+
+    if is_explicit_error_line {
+        // Do not advance progress on explicit installer failure lines.
+        candidate = prev_progress as f64;
+    } else if lower.contains("successfully uninstalled") {
         candidate = candidate.max(78.0);
         next_phase = "uninstalling";
     } else if lower.contains("starting package uninstall")
@@ -1139,8 +1252,8 @@ fn parse_installer_output_line(
             next_phase = "uninstalling";
         }
     } else if lower.contains("successfully installed")
-        || lower.contains("already installed")
         || lower.contains("was successfully installed")
+        || (lower.contains("already installed") && !is_upgrade_already_installed_notice)
     {
         candidate = candidate.max(98.0);
         next_phase = "completed";
@@ -1172,7 +1285,10 @@ fn parse_installer_output_line(
         }
     }
 
-    let clamped = (candidate.round() as u8).max(prev_progress).min(99);
+    let phase_ceiling: u8 = if next_phase == "completed" { 98 } else { 95 };
+    let clamped = (candidate.round() as u8)
+        .max(prev_progress)
+        .min(phase_ceiling);
 
     Some(ParsedOutputProgress {
         clean_line,
@@ -1181,6 +1297,7 @@ fn parse_installer_output_line(
         transferred_text,
         is_progress_only,
         has_real_download_metric,
+        download_metric_progress,
     })
 }
 
@@ -1195,20 +1312,59 @@ fn sanitize_log_line(raw: &str) -> Option<String> {
     Some(cleaned.chars().take(180).collect::<String>())
 }
 
+/// Decodes streaming UTF-8 bytes across arbitrary chunk boundaries without corrupting
+/// multi-byte characters (such as Thai text or `█` progress blocks) split across 4 KB reads.
+pub(crate) fn decode_utf8_incremental(carry: &mut Vec<u8>, chunk: &[u8], out: &mut String) {
+    carry.extend_from_slice(chunk);
+    loop {
+        match std::str::from_utf8(carry) {
+            Ok(valid) => {
+                out.push_str(valid);
+                carry.clear();
+                break;
+            }
+            Err(err) => {
+                let valid_up_to = err.valid_up_to();
+                if valid_up_to > 0 {
+                    if let Ok(valid) = std::str::from_utf8(&carry[..valid_up_to]) {
+                        out.push_str(valid);
+                    }
+                }
+                if let Some(error_len) = err.error_len() {
+                    out.push('\u{FFFD}');
+                    carry.drain(..valid_up_to + error_len);
+                } else {
+                    if valid_up_to > 0 {
+                        carry.drain(..valid_up_to);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+pub(crate) fn flush_utf8_carry(carry: &mut Vec<u8>, out: &mut String) {
+    if !carry.is_empty() {
+        out.push_str(&String::from_utf8_lossy(carry));
+        carry.clear();
+    }
+}
+
 fn spawn_stream_reader<R>(mut reader: R, tx: mpsc::UnboundedSender<String>)
 where
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
         let mut buf = [0u8; 4096];
+        let mut utf8_carry: Vec<u8> = Vec::with_capacity(8);
         let mut pending = String::new();
 
         loop {
             match reader.read(&mut buf).await {
                 Ok(0) => break,
                 Ok(n) => {
-                    let chunk = String::from_utf8_lossy(&buf[..n]);
-                    pending.push_str(&chunk);
+                    decode_utf8_incremental(&mut utf8_carry, &buf[..n], &mut pending);
 
                     let mut last_idx = 0;
                     for (idx, ch) in pending.char_indices() {
@@ -1234,6 +1390,7 @@ where
             }
         }
 
+        flush_utf8_carry(&mut utf8_carry, &mut pending);
         if let Some(clean) = sanitize_log_line(&pending) {
             let _ = tx.send(clean);
         }
@@ -1246,11 +1403,31 @@ enum SingleInstallOutcome {
     Failed(String),
 }
 
+/// Maximum wall-clock time allowed for a single native install/update/uninstall subprocess
+/// to prevent hidden UAC or NSIS prompts from locking `InstallerState.is_running` forever.
+pub(crate) const COMMAND_OVERALL_TIMEOUT: Duration = Duration::from_secs(20 * 60);
+
 pub(crate) struct CommandRunResult {
     pub(crate) exit_status: std::io::Result<std::process::ExitStatus>,
     pub(crate) cancelled_now: bool,
+    pub(crate) timed_out: bool,
     pub(crate) captured_lines: Vec<String>,
     pub(crate) spawn_error: Option<String>,
+    pub(crate) last_real_download_progress: Option<u8>,
+}
+
+async fn kill_and_reap_child(child: &mut tokio::process::Child) -> std::io::Result<std::process::ExitStatus> {
+    if let Some(pid) = child.id() {
+        terminate_process_tree(pid);
+    }
+    let _ = child.kill().await;
+    match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+        Ok(res) => res,
+        Err(_) => Err(std::io::Error::new(
+            ErrorKind::TimedOut,
+            "timed out waiting for terminated child process to exit",
+        )),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1259,7 +1436,7 @@ pub(crate) async fn execute_streaming_command<F>(
     job_id: &str,
     tool_id: &str,
     action_label: &'static str,
-    _is_update: bool,
+    is_update: bool,
     index: usize,
     total: usize,
     bin: &'static str,
@@ -1273,8 +1450,62 @@ pub(crate) async fn execute_streaming_command<F>(
 where
     F: FnMut(NativeInstallProgressEvent) + Send,
 {
+    execute_streaming_command_with_timeout(
+        state,
+        job_id,
+        tool_id,
+        action_label,
+        is_update,
+        index,
+        total,
+        bin,
+        args,
+        COMMAND_OVERALL_TIMEOUT,
+        current_progress,
+        current_phase,
+        last_transferred,
+        saw_real_download_metric,
+        on_progress,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn execute_streaming_command_with_timeout<F>(
+    state: &InstallerState,
+    job_id: &str,
+    tool_id: &str,
+    action_label: &'static str,
+    _is_update: bool,
+    index: usize,
+    total: usize,
+    bin: &'static str,
+    args: &[&str],
+    overall_timeout: Duration,
+    current_progress: &mut u8,
+    current_phase: &mut &'static str,
+    last_transferred: &mut Option<String>,
+    saw_real_download_metric: &mut bool,
+    on_progress: &mut F,
+) -> CommandRunResult
+where
+    F: FnMut(NativeInstallProgressEvent) + Send,
+{
     let mut last_update_at = Instant::now();
     let mut cancel_rx = state.cancel_tx.subscribe();
+
+    // Prevent cancel race condition: if cancel arrived before subscribe(), abort before spawn().
+    if state.is_cancelled.load(Ordering::SeqCst) {
+        return CommandRunResult {
+            exit_status: Err(std::io::Error::new(ErrorKind::Interrupted, "cancelled")),
+            cancelled_now: true,
+            timed_out: false,
+            captured_lines: Vec::new(),
+            spawn_error: None,
+            last_real_download_progress: None,
+        };
+    }
+
     let mut cmd = build_installer_command(bin, args);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
@@ -1287,14 +1518,32 @@ where
             return CommandRunResult {
                 exit_status: Err(err),
                 cancelled_now: false,
+                timed_out: false,
                 captured_lines: Vec::new(),
                 spawn_error: Some(msg),
+                last_real_download_progress: None,
             };
         }
     };
 
     if let Ok(mut slot) = state.active_pid.lock() {
         *slot = child.id();
+    }
+
+    // Re-check cancel right after publishing active_pid in case cancel() ran mid-spawn.
+    if state.is_cancelled.load(Ordering::SeqCst) {
+        let exit_status = kill_and_reap_child(&mut child).await;
+        if let Ok(mut slot) = state.active_pid.lock() {
+            *slot = None;
+        }
+        return CommandRunResult {
+            exit_status,
+            cancelled_now: true,
+            timed_out: false,
+            captured_lines: Vec::new(),
+            spawn_error: None,
+            last_real_download_progress: None,
+        };
     }
 
     let (log_tx, mut log_rx) = mpsc::unbounded_channel::<String>();
@@ -1310,7 +1559,11 @@ where
     // Consume initial immediate tick so nudges happen only during quiet phases.
     heartbeat.tick().await;
 
+    let deadline = tokio::time::sleep(overall_timeout);
+    tokio::pin!(deadline);
+
     let mut captured_lines: Vec<String> = Vec::new();
+    let mut last_real_download_progress: Option<u8> = None;
     let record_line = |clean: &str, captured: &mut Vec<String>| {
         if captured.len() >= 120 {
             captured.remove(0);
@@ -1323,11 +1576,12 @@ where
                                   current_phase: &mut &'static str,
                                   last_transferred: &mut Option<String>,
                                   saw_real_download_metric: &mut bool,
+                                  last_real_download_progress: &mut Option<u8>,
                                   last_update_at: &mut Instant,
                                   captured_lines: &mut Vec<String>,
                                   on_progress: &mut F| {
         if let Some(parsed) =
-            parse_installer_output_line(&line, *current_progress, *current_phase)
+            parse_installer_output_line(&line, *current_progress, current_phase)
         {
             if !parsed.is_progress_only {
                 record_line(&parsed.clean_line, captured_lines);
@@ -1346,6 +1600,13 @@ where
             if parsed.has_real_download_metric {
                 *saw_real_download_metric = true;
             }
+            if let Some(dl_p) = parsed.download_metric_progress {
+                *last_real_download_progress = Some(
+                    last_real_download_progress
+                        .map(|prev| prev.max(dl_p))
+                        .unwrap_or(dl_p),
+                );
+            }
             *last_update_at = Instant::now();
 
             if parsed.is_progress_only {
@@ -1358,7 +1619,7 @@ where
                         total,
                         status: "running",
                         message: if phase_changed {
-                            Some(phase_status_message(*current_phase, action_label).to_string())
+                            Some(phase_status_message(current_phase, action_label).to_string())
                         } else {
                             None
                         },
@@ -1377,7 +1638,7 @@ where
                     total,
                     status: "running",
                     message: if phase_changed {
-                        Some(phase_status_message(*current_phase, action_label).to_string())
+                        Some(phase_status_message(current_phase, action_label).to_string())
                     } else {
                         None
                     },
@@ -1391,13 +1652,17 @@ where
     };
 
     let mut cancelled_now = false;
+    let mut timed_out = false;
     let exit_status = loop {
         tokio::select! {
             biased;
             _ = cancel_rx.changed() => {
                 cancelled_now = true;
-                let _ = child.kill().await;
-                break child.wait().await;
+                break kill_and_reap_child(&mut child).await;
+            }
+            _ = &mut deadline => {
+                timed_out = true;
+                break kill_and_reap_child(&mut child).await;
             }
             maybe_line = log_rx.recv() => {
                 if let Some(line) = maybe_line {
@@ -1407,12 +1672,24 @@ where
                         current_phase,
                         last_transferred,
                         saw_real_download_metric,
+                        &mut last_real_download_progress,
                         &mut last_update_at,
                         &mut captured_lines,
                         on_progress,
                     );
                 } else {
-                    break child.wait().await;
+                    break tokio::select! {
+                        biased;
+                        _ = cancel_rx.changed() => {
+                            cancelled_now = true;
+                            kill_and_reap_child(&mut child).await
+                        }
+                        _ = &mut deadline => {
+                            timed_out = true;
+                            kill_and_reap_child(&mut child).await
+                        }
+                        status = child.wait() => status,
+                    };
                 }
             }
             _ = heartbeat.tick() => {
@@ -1459,6 +1736,7 @@ where
             current_phase,
             last_transferred,
             saw_real_download_metric,
+            &mut last_real_download_progress,
             &mut last_update_at,
             &mut captured_lines,
             on_progress,
@@ -1472,8 +1750,10 @@ where
     CommandRunResult {
         exit_status,
         cancelled_now,
+        timed_out,
         captured_lines,
         spawn_error: None,
+        last_real_download_progress,
     }
 }
 
@@ -1578,6 +1858,11 @@ where
     .await;
 
     if let Some(msg) = run_result.spawn_error {
+        let err_progress = compute_error_progress(
+            current_progress,
+            current_phase,
+            run_result.last_real_download_progress,
+        );
         on_progress(NativeInstallProgressEvent {
             job_id: job_id.to_string(),
             tool_id: tool_id.to_string(),
@@ -1587,7 +1872,7 @@ where
             status: "error",
             message: Some(msg.clone()),
             log_line: None,
-            progress: Some(current_progress),
+            progress: Some(err_progress),
             phase: Some("failed"),
             transferred_text: last_transferred,
         });
@@ -1616,6 +1901,32 @@ where
             transferred_text: last_transferred,
         });
         return SingleInstallOutcome::Cancelled;
+    }
+
+    if run_result.timed_out {
+        let err_progress = compute_error_progress(
+            current_progress,
+            current_phase,
+            run_result.last_real_download_progress,
+        );
+        let msg = format!(
+            "การ{}ใช้เวลานานเกินกำหนดและถูกหยุดอัตโนมัติ (อาจมีหน้าต่าง UAC หรือตัวติดตั้งรอการกดยืนยันซ่อนอยู่)",
+            if is_update { "อัปเดต" } else { "ติดตั้ง" }
+        );
+        on_progress(NativeInstallProgressEvent {
+            job_id: job_id.to_string(),
+            tool_id: tool_id.to_string(),
+            action: Some(action_label),
+            index,
+            total,
+            status: "error",
+            message: Some(msg.clone()),
+            log_line: None,
+            progress: Some(err_progress),
+            phase: Some("failed"),
+            transferred_text: last_transferred,
+        });
+        return SingleInstallOutcome::Failed(msg);
     }
 
     // Fallback: if winget upgrade cannot find the app in winget's DB (e.g. installed manually via .exe),
@@ -1661,6 +1972,11 @@ where
         .await;
 
         if let Some(msg) = run_result.spawn_error {
+            let err_progress = compute_error_progress(
+                current_progress,
+                current_phase,
+                run_result.last_real_download_progress,
+            );
             on_progress(NativeInstallProgressEvent {
                 job_id: job_id.to_string(),
                 tool_id: tool_id.to_string(),
@@ -1670,7 +1986,7 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
-                progress: Some(current_progress),
+                progress: Some(err_progress),
                 phase: Some("failed"),
                 transferred_text: last_transferred,
             });
@@ -1693,7 +2009,36 @@ where
             });
             return SingleInstallOutcome::Cancelled;
         }
+
+        if run_result.timed_out {
+            let err_progress = compute_error_progress(
+                current_progress,
+                current_phase,
+                run_result.last_real_download_progress,
+            );
+            let msg = "การอัปเดตใช้เวลานานเกินกำหนดและถูกหยุดอัตโนมัติ (อาจมีหน้าต่าง UAC หรือตัวติดตั้งรอการกดยืนยันซ่อนอยู่)".to_string();
+            on_progress(NativeInstallProgressEvent {
+                job_id: job_id.to_string(),
+                tool_id: tool_id.to_string(),
+                action: Some(action_label),
+                index,
+                total,
+                status: "error",
+                message: Some(msg.clone()),
+                log_line: None,
+                progress: Some(err_progress),
+                phase: Some("failed"),
+                transferred_text: last_transferred,
+            });
+            return SingleInstallOutcome::Failed(msg);
+        }
     }
+
+    let err_progress = compute_error_progress(
+        current_progress,
+        current_phase,
+        run_result.last_real_download_progress,
+    );
 
     match run_result.exit_status {
         Ok(status) if status.success() => {
@@ -1750,7 +2095,7 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
-                progress: Some(current_progress),
+                progress: Some(err_progress),
                 phase: Some("failed"),
                 transferred_text: last_transferred,
             });
@@ -1778,7 +2123,7 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
-                progress: Some(current_progress),
+                progress: Some(err_progress),
                 phase: Some("failed"),
                 transferred_text: last_transferred,
             });
@@ -1798,7 +2143,7 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
-                progress: Some(current_progress),
+                progress: Some(err_progress),
                 phase: Some("failed"),
                 transferred_text: last_transferred,
             });
@@ -1993,7 +2338,7 @@ mod tests {
         assert!(curl_parsed.is_progress_only);
         assert!(curl_parsed.has_real_download_metric);
 
-        let wsl_line = "4\05\0.\02\0%";
+        let wsl_line = "4\x005\x00.\x002\x00%";
         let wsl_parsed = parse_installer_output_line(wsl_line, 12, "downloading")
             .expect("should parse WSL UTF-16 percent");
         assert_eq!(wsl_parsed.phase, "downloading");
@@ -2189,5 +2534,136 @@ Windows Subsystem for Linux           Microsoft.WSL                  2.7.8.0    
         assert_eq!(next.failed[0].tool_id, "windows-11");
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].status, "error");
+    }
+
+    #[test]
+    fn decodes_multibyte_utf8_across_chunk_boundaries_without_corruption() {
+        let original = "กำลังติดตั้ง ████████░░░░ 50% สำเร็จ";
+        let bytes = original.as_bytes();
+        // Split every 2 bytes so 3-byte Thai and block chars are guaranteed to split across chunks.
+        let mut carry = Vec::new();
+        let mut decoded = String::new();
+        for chunk in bytes.chunks(2) {
+            decode_utf8_incremental(&mut carry, chunk, &mut decoded);
+        }
+        flush_utf8_carry(&mut carry, &mut decoded);
+        assert_eq!(decoded, original);
+    }
+
+    #[test]
+    fn does_not_jump_to_98_on_existing_package_upgrade_notice_and_caps_error_progress() {
+        let notice = parse_installer_output_line(
+            "Found an existing package already installed. Trying to upgrade the installed package...",
+            8,
+            "preparing",
+        )
+        .expect("should parse line");
+        assert_ne!(notice.phase, "completed");
+        assert!(notice.progress < 90);
+
+        let dl_full = parse_installer_output_line(
+            "████████████████████  100.0 MB / 100.0 MB",
+            12,
+            "downloading",
+        )
+        .expect("should parse 100% download");
+        assert_eq!(dl_full.progress, 72);
+        assert_eq!(dl_full.download_metric_progress, Some(72));
+
+        // Failure right after 100% download during verification/install must never report 99%.
+        assert_eq!(compute_error_progress(74, "verifying", Some(72)), 72);
+        assert_eq!(compute_error_progress(95, "installing", Some(72)), 85);
+        assert_eq!(compute_error_progress(98, "completed", Some(72)), 72);
+        assert_eq!(compute_error_progress(37, "downloading", Some(37)), 37);
+    }
+
+    #[test]
+    fn parses_winget_upgrade_table_with_localized_headers_and_footers() {
+        let thai_sample = "\
+ชื่อ                                  รหัส                           เวอร์ชัน      พร้อมใช้งาน   แหล่งที่มา
+-----------------------------------------------------------------------------------------------------
+Git                                   Git.Git                        2.55.0       2.56.1       winget
+Visual Studio Code                    Microsoft.VisualStudioCode     1.150.0      1.151.1      winget
+มีการอัปเกรด 2 รายการที่พร้อมใช้งาน
+-----------------------------------------------------------------------------------------------------
+Node.js                               OpenJS.NodeJS.24               24.18.0      24.22.3      winget
+Unknown Tool                          Python.Python.3.13             Unknown      3.13.2       winget
+";
+        let (updates, _) = parse_winget_upgrade_output(thai_sample);
+        assert_eq!(updates.get("git").map(|u| u.available_version.as_str()), Some("2.56.1"));
+        assert_eq!(updates.get("vscode").map(|u| u.available_version.as_str()), Some("1.151.1"));
+        assert_eq!(updates.get("nodejs").map(|u| u.available_version.as_str()), Some("24.22.3"));
+        assert!(!updates.contains_key("python"), "Unknown current version must be skipped");
+    }
+
+    #[tokio::test]
+    async fn execute_streaming_command_aborts_before_spawn_when_pre_cancelled() {
+        let state = InstallerState::new();
+        state.is_cancelled.store(true, Ordering::SeqCst);
+
+        let mut progress = 4u8;
+        let mut phase = "preparing";
+        let mut transferred = None;
+        let mut saw_metric = false;
+        let res = execute_streaming_command_with_timeout(
+            &state,
+            "job-cancel-race",
+            "git",
+            "install",
+            false,
+            1,
+            1,
+            "nonexistent-binary-that-must-not-spawn",
+            &[],
+            Duration::from_secs(5),
+            &mut progress,
+            &mut phase,
+            &mut transferred,
+            &mut saw_metric,
+            &mut |_| {},
+        )
+        .await;
+
+        assert!(res.cancelled_now);
+        assert!(!res.timed_out);
+        assert!(res.spawn_error.is_none());
+    }
+
+    #[tokio::test]
+    async fn execute_streaming_command_enforces_overall_timeout_and_releases_pid() {
+        let state = InstallerState::new();
+        let mut progress = 4u8;
+        let mut phase = "preparing";
+        let mut transferred = None;
+        let mut saw_metric = false;
+
+        let (bin, args): (&'static str, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "6", "127.0.0.1"])
+        } else {
+            ("sleep", &["5"])
+        };
+
+        let res = execute_streaming_command_with_timeout(
+            &state,
+            "job-timeout",
+            "git",
+            "install",
+            false,
+            1,
+            1,
+            bin,
+            args,
+            Duration::from_millis(150),
+            &mut progress,
+            &mut phase,
+            &mut transferred,
+            &mut saw_metric,
+            &mut |_| {},
+        )
+        .await;
+
+        assert!(res.timed_out);
+        assert!(!res.cancelled_now);
+        assert!(state.active_pid.lock().unwrap().is_none());
     }
 }

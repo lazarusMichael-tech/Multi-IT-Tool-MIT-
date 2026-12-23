@@ -1,4 +1,5 @@
 use leptos::prelude::*;
+use crate::components::focus_trap::use_modal_focus_trap;
 use crate::icons::UiIcon;
 
 #[component]
@@ -6,11 +7,16 @@ pub fn ComplianceModal(
     is_open: Signal<bool>,
     on_close: Callback<()>,
 ) -> impl IntoView {
+    let dialog_ref = NodeRef::<leptos::html::Div>::new();
+    use_modal_focus_trap(is_open, dialog_ref);
+
     view! {
         <Show when=move || is_open.get()>
             <div
+                node_ref=dialog_ref
+                tabindex="-1"
                 data-testid="compliance-modal"
-                class="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-[2px]"
+                class="fixed inset-0 z-[70] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-[2px] focus:outline-none"
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="compliance-modal-title"

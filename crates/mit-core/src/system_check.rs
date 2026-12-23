@@ -9,7 +9,7 @@ use crate::types::{
     SystemCheckPayload, ToolInstallProgress,
 };
 
-pub const AUTO_RESCAN_COOLDOWN_MS: f64 = 30_000.0;
+pub const AUTO_RESCAN_COOLDOWN_MS: f64 = 120_000.0;
 
 pub fn should_trigger_focus_rescan(last_scan_ms: Option<f64>, now_ms: f64, cooldown_ms: f64) -> bool {
     match last_scan_ms {
@@ -18,17 +18,18 @@ pub fn should_trigger_focus_rescan(last_scan_ms: Option<f64>, now_ms: f64, coold
     }
 }
 
-fn sanitize_version_string(raw: &str) -> Option<String> {
+pub fn sanitize_version_string(raw: &str) -> Option<String> {
     let cleaned: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if cleaned.is_empty() {
         return None;
     }
-    // Extract first v?\d+\.\d+(?:\.\d+)?
+    // Extract first v?\d+\.\d+(?:\.\d+)? (case-insensitive 'v')
     let bytes = cleaned.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
         let start = i;
-        if bytes[i] == b'v' {
+        let has_v = bytes[i] == b'v' || bytes[i] == b'V';
+        if has_v {
             i += 1;
         }
         let d1_start = i;
@@ -46,17 +47,22 @@ fn sanitize_version_string(raw: &str) -> Option<String> {
                     i += 1;
                 }
             }
-            let matched = &cleaned[start..i];
-            return Some(if matched.starts_with('v') {
-                matched.to_string()
-            } else {
-                format!("v{matched}")
-            });
+            let digits = &cleaned[d1_start..i];
+            return Some(format!("v{digits}"));
         }
         i = start + 1;
     }
 
-    Some(cleaned.chars().take(24).collect())
+    let fallback: String = cleaned
+        .trim_matches(|c: char| c == '·' || c == '.' || c.is_whitespace())
+        .chars()
+        .take(24)
+        .collect();
+    if fallback.is_empty() {
+        None
+    } else {
+        Some(fallback)
+    }
 }
 
 pub fn generate_system_check_script(tools: &[ITTool], os: PlatformOS) -> GeneratedScript {
@@ -222,73 +228,91 @@ pub fn parse_system_check_result(
 
     let valid_set: HashSet<&str> = valid_tool_ids.iter().copied().collect();
 
-    // Attempt 1: JSON object extracted from noisy terminal output
+    // Attempt 1: Structured JSON object extracted from noisy terminal output
+    // Requires an explicit `"installed"` array field so arbitrary JSON objects do not false-positive.
     if let (Some(first), Some(last)) = (trimmed.find('{'), trimmed.rfind('}')) {
         if last > first {
-            if let Ok(payload) = serde_json::from_str::<SystemCheckPayload>(&trimmed[first..=last])
-            {
-                let mut installed_ids = Vec::new();
-                let mut ignored_ids = Vec::new();
-                let mut seen = HashSet::new();
+            let candidate = &trimmed[first..=last];
+            if let Ok(raw_val) = serde_json::from_str::<serde_json::Value>(candidate) {
+                let has_installed_array = raw_val
+                    .as_object()
+                    .and_then(|obj| obj.get("installed"))
+                    .and_then(|v| v.as_array())
+                    .is_some();
+                if has_installed_array {
+                    if let Ok(payload) = serde_json::from_value::<SystemCheckPayload>(raw_val) {
+                        let mut installed_ids = Vec::new();
+                        let mut ignored_ids = Vec::new();
+                        let mut seen = HashSet::new();
 
-                for item in payload.installed {
-                    let id = item.trim();
-                    if id.is_empty() || !seen.insert(id.to_string()) {
-                        continue;
-                    }
-                    if valid_set.contains(id) {
-                        installed_ids.push(id.to_string());
-                    } else {
-                        ignored_ids.push(id.to_string());
+                        for item in payload.installed {
+                            let id = item.trim();
+                            if id.is_empty() || !seen.insert(id.to_string()) {
+                                continue;
+                            }
+                            if valid_set.contains(id) {
+                                installed_ids.push(id.to_string());
+                            } else {
+                                ignored_ids.push(id.to_string());
+                            }
+                        }
+
+                        let mut versions = HashMap::new();
+                        for (id, raw_ver) in payload.versions {
+                            if !valid_set.contains(id.as_str()) {
+                                continue;
+                            }
+                            if let Some(clean_ver) = sanitize_version_string(&raw_ver) {
+                                versions.insert(id, clean_ver);
+                            }
+                        }
+
+                        let scanned_at = payload
+                            .scanned_at
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| Some(now_iso.to_string()));
+
+                        return ParsedSystemCheckResult {
+                            ok: true,
+                            installed_ids,
+                            versions,
+                            ignored_ids,
+                            detected_os: payload.os,
+                            scanned_at,
+                            error: None,
+                        };
                     }
                 }
-
-                let mut versions = HashMap::new();
-                for (id, raw_ver) in payload.versions {
-                    if !valid_set.contains(id.as_str()) {
-                        continue;
-                    }
-                    if let Some(clean_ver) = sanitize_version_string(&raw_ver) {
-                        versions.insert(id, clean_ver);
-                    }
-                }
-
-                let scanned_at = payload
-                    .scanned_at
-                    .filter(|s| !s.trim().is_empty())
-                    .or_else(|| Some(now_iso.to_string()));
-
-                return ParsedSystemCheckResult {
-                    ok: true,
-                    installed_ids,
-                    versions,
-                    ignored_ids,
-                    detected_os: payload.os,
-                    scanned_at,
-                    error: None,
-                };
             }
         }
     }
 
-    // Attempt 2: Plain JSON array of IDs
-    if let (Some(first), Some(last)) = (trimmed.find('['), trimmed.rfind(']')) {
-        if last > first {
-            if let Ok(arr) = serde_json::from_str::<Vec<String>>(&trimmed[first..=last]) {
-                let mut installed_ids = Vec::new();
-                let mut ignored_ids = Vec::new();
-                let mut seen = HashSet::new();
-                for item in arr {
-                    let id = item.trim();
-                    if id.is_empty() || !seen.insert(id.to_string()) {
-                        continue;
-                    }
-                    if valid_set.contains(id) {
-                        installed_ids.push(id.to_string());
-                    } else {
-                        ignored_ids.push(id.to_string());
-                    }
+    // Attempt 2: Plain JSON array of tool IDs (entire trimmed input must be a JSON array)
+    if trimmed.starts_with('[') && trimmed.ends_with(']') {
+        if let Ok(arr) = serde_json::from_str::<Vec<String>>(trimmed) {
+            let mut installed_ids = Vec::new();
+            let mut ignored_ids = Vec::new();
+            let mut seen = HashSet::new();
+            let mut all_valid_slugs = true;
+            for item in arr {
+                let id = item.trim();
+                if id.is_empty() {
+                    continue;
                 }
+                if !is_strict_tool_slug(id) {
+                    all_valid_slugs = false;
+                    break;
+                }
+                if !seen.insert(id.to_string()) {
+                    continue;
+                }
+                if valid_set.contains(id) {
+                    installed_ids.push(id.to_string());
+                } else {
+                    ignored_ids.push(id.to_string());
+                }
+            }
+            if all_valid_slugs {
                 return ParsedSystemCheckResult {
                     ok: true,
                     installed_ids,
@@ -302,28 +326,32 @@ pub fn parse_system_check_result(
         }
     }
 
-    // Attempt 3: Whitespace / comma / semicolon separated tool IDs
+    // Attempt 3: Explicit newline / comma / semicolon list of strict catalog tool IDs ONLY.
+    // Never tokenize free-form prose by spaces (prevents false positives like
+    // "Error: git not found, please go install python").
     let mut matched = Vec::new();
-    let mut ignored = Vec::new();
     let mut seen_tokens = HashSet::new();
-    for raw_tok in trimmed.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
-        let token = raw_tok.trim_matches(|c| c == '"' || c == '\'').trim();
-        if token.is_empty() || !seen_tokens.insert(token.to_string()) {
+    let mut all_catalog_ids = true;
+    for raw_tok in trimmed.split(['\n', '\r', ',', ';']) {
+        let token = raw_tok.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+        if token.is_empty() {
             continue;
         }
-        if valid_set.contains(token) {
+        if !is_strict_tool_slug(token) || !valid_set.contains(token) {
+            all_catalog_ids = false;
+            break;
+        }
+        if seen_tokens.insert(token.to_string()) {
             matched.push(token.to_string());
-        } else {
-            ignored.push(token.to_string());
         }
     }
 
-    if !matched.is_empty() {
+    if all_catalog_ids && !matched.is_empty() {
         return ParsedSystemCheckResult {
             ok: true,
             installed_ids: matched,
             versions: HashMap::new(),
-            ignored_ids: ignored,
+            ignored_ids: Vec::new(),
             detected_os: None,
             scanned_at: Some(now_iso.to_string()),
             error: None,
@@ -341,6 +369,20 @@ pub fn parse_system_check_result(
             "รูปแบบผลลัพธ์ไม่ถูกต้อง กรุณาคัดลอก JSON ที่ขึ้นต้นด้วย {\"mitSystemCheck\":1,...} จาก PowerShell หรือ Terminal".to_string(),
         ),
     }
+}
+
+fn is_strict_tool_slug(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || bytes.len() > 64 {
+        return false;
+    }
+    let first = bytes[0];
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|&b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 pub fn merge_installed_state(current_ids: &[String], scanned_ids: &[String], replace: bool) -> Vec<String> {

@@ -357,13 +357,37 @@ pub fn now_ms() -> f64 {
     js_sys::Date::now()
 }
 
-pub fn set_timeout(ms: i32, callback: impl FnOnce() + 'static) {
-    let cb = Closure::once(callback);
-    let _ = win().set_timeout_with_callback_and_timeout_and_arguments_0(
-        cb.as_ref().unchecked_ref(),
-        ms,
-    );
-    cb.forget();
+/// Returns the host local timezone offset in minutes east of UTC (e.g. `+420` for UTC+7 ICT)
+/// evaluated at the given ISO-8601 timestamp (falling back to current time if unparseable).
+pub fn local_tz_offset_minutes_for_iso(iso: &str) -> i32 {
+    let date = js_sys::Date::new(&JsValue::from_str(iso));
+    let offset_west = if date.get_time().is_nan() {
+        js_sys::Date::new_0().get_timezone_offset()
+    } else {
+        date.get_timezone_offset()
+    };
+    -(offset_west as i32)
+}
+
+pub struct TimeoutHandle {
+    id: i32,
+    _cb: Closure<dyn FnMut()>,
+}
+
+impl Drop for TimeoutHandle {
+    fn drop(&mut self) {
+        win().clear_timeout_with_handle(self.id);
+    }
+}
+
+pub fn schedule_timeout(ms: i32, mut callback: impl FnMut() + 'static) -> Option<TimeoutHandle> {
+    let cb = Closure::<dyn FnMut()>::new(move || {
+        callback();
+    });
+    let id = win()
+        .set_timeout_with_callback_and_timeout_and_arguments_0(cb.as_ref().unchecked_ref(), ms)
+        .ok()?;
+    Some(TimeoutHandle { id, _cb: cb })
 }
 
 pub async fn sleep_ms(ms: i32) {

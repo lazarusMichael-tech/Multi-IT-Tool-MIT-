@@ -6,11 +6,11 @@ use mit_core::system_check::{
     generate_system_check_script, merge_installed_state, parse_system_check_result,
 };
 use mit_core::types::{DetectedHostOS, PlatformOS};
-use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
-use web_sys::FileReader;
-use crate::bridge::now_iso_string;
+use wasm_bindgen_futures::{spawn_local, JsFuture};
+use crate::bridge::{local_tz_offset_minutes_for_iso, now_iso_string};
 use crate::components::copy_button::CopyButton;
+use crate::components::focus_trap::use_modal_focus_trap;
 use crate::icons::{EmblemSize, PlatformIcon, ToolEmblem, UiIcon};
 
 #[derive(Debug, Clone)]
@@ -70,6 +70,8 @@ pub fn SystemCheckModal(
     let status_notice = RwSignal::new(Option::<String>::None);
     let status_filter = RwSignal::new(StatusFilter::All);
     let file_input_ref = NodeRef::<leptos::html::Input>::new();
+    let dialog_ref = NodeRef::<leptos::html::Div>::new();
+    use_modal_focus_trap(is_open, dialog_ref);
 
     let apply_parsed = Callback::new(move |_: ()| {
         let all_ids: Vec<&'static str> = IT_TOOLS.iter().map(|t| t.id).collect();
@@ -117,20 +119,21 @@ pub fn SystemCheckModal(
         let Ok(input_el) = target.dyn_into::<web_sys::HtmlInputElement>() else { return };
         let Some(files) = input_el.files() else { return };
         let Some(file) = files.get(0) else { return };
-        let Ok(reader) = FileReader::new() else { return };
-        let reader_clone = reader.clone();
-        let onload = Closure::once(move |_: web_sys::Event| {
-            if let Ok(result) = reader_clone.result() {
-                if let Some(text) = result.as_string() {
-                    raw_input.set(text);
-                    error_msg.set(None);
+        input_el.set_value("");
+        // Use Blob::text() Promise instead of FileReader.onload.forget() to avoid closure leaks.
+        spawn_local(async move {
+            match JsFuture::from(file.text()).await {
+                Ok(val) => {
+                    if let Some(text) = val.as_string() {
+                        let _ = raw_input.try_set(text);
+                        let _ = error_msg.try_set(None);
+                    }
+                }
+                Err(_) => {
+                    let _ = error_msg.try_set(Some("ไม่สามารถอ่านไฟล์ที่เลือกได้".to_string()));
                 }
             }
         });
-        reader.set_onload(Some(onload.as_ref().unchecked_ref()));
-        let _ = reader.read_as_text(&file);
-        onload.forget();
-        input_el.set_value("");
     };
 
     view! {
@@ -158,7 +161,9 @@ pub fn SystemCheckModal(
                     content: script.content.clone(),
                     os,
                 };
-                let formatted_scan = format_scan_timestamp_thai(last_scanned_at.get().as_deref());
+                let formatted_scan = last_scanned_at.get().as_deref().and_then(|iso| {
+                    format_scan_timestamp_thai(Some(iso), local_tz_offset_minutes_for_iso(iso))
+                });
                 let os_mismatch = is_os_mismatched(os, host);
                 let host_label = get_os_display_name(host);
                 let can_switch_host = host.to_platform_os().is_some();
@@ -177,7 +182,9 @@ pub fn SystemCheckModal(
 
                 view! {
                     <div
-                        class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-950/55 backdrop-blur-[2px]"
+                        node_ref=dialog_ref
+                        tabindex="-1"
+                        class="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 bg-slate-950/55 backdrop-blur-[2px] focus:outline-none"
                         role="dialog"
                         aria-modal="true"
                         aria-labelledby="system-check-modal-title"

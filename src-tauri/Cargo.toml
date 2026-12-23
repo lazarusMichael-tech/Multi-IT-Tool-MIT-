@@ -1,6 +1,6 @@
 [package]
 name = "multi-it-tool"
-version = "1.11.0"
+version = "1.11.1"
 description = "Multi IT Tool (MIT) — ศูนย์รวมเครื่องมือ คู่มือติดตั้ง และระบบติดตั้งอัตโนมัติสำหรับนักศึกษาสายไอที"
 authors = ["Multi IT Tool"]
 edition = "2021"

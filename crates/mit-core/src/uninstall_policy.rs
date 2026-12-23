@@ -7,6 +7,8 @@ pub struct ToolUninstallPolicy {
     pub protected_reason: Option<&'static str>,
     pub deep_clean_items: Vec<&'static str>,
     pub preserved_items: Vec<&'static str>,
+    pub deep_clean_default: bool,
+    pub deep_clean_warning: Option<&'static str>,
 }
 
 const DEFAULT_PRESERVED_ITEMS: &[&str] = &[
@@ -248,7 +250,7 @@ fn custom_residue_for(tool_id: &str) -> Option<CustomResidue> {
         "git" => CustomResidue {
             windows: &[],
             macos: &[],
-            preserved: &["ไฟล์ตั้งค่า Git ส่วนตัว (.gitconfig), คีย์ SSH และโฟลเดอร์ Repository ทั้งหมด"],
+            preserved: &["โฟลเดอร์ Repository โค้ดทั้งหมดและประวัติ Commit ในเครื่อง"],
         },
         "rust" => CustomResidue {
             windows: &["แคชดาวน์โหลด Cargo crates (~/.cargo/registry/cache)"],
@@ -288,6 +290,8 @@ pub fn get_tool_uninstall_policy(tool: &ITTool, os: PlatformOS) -> ToolUninstall
             ),
             deep_clean_items: Vec::new(),
             preserved_items: DEFAULT_PRESERVED_ITEMS.to_vec(),
+            deep_clean_default: false,
+            deep_clean_warning: None,
         };
     }
 
@@ -299,6 +303,8 @@ pub fn get_tool_uninstall_policy(tool: &ITTool, os: PlatformOS) -> ToolUninstall
             ),
             deep_clean_items: Vec::new(),
             preserved_items: vec!["Windows Terminal และโปรไฟล์ระบบปฏิบัติการทั้งหมด"],
+            deep_clean_default: false,
+            deep_clean_warning: None,
         };
     }
 
@@ -310,6 +316,8 @@ pub fn get_tool_uninstall_policy(tool: &ITTool, os: PlatformOS) -> ToolUninstall
             ),
             deep_clean_items: Vec::new(),
             preserved_items: vec!["ดิสก์อิมเมจ Linux และไฟล์งานทั้งหมดภายใน WSL"],
+            deep_clean_default: false,
+            deep_clean_warning: None,
         };
     }
 
@@ -321,25 +329,24 @@ pub fn get_tool_uninstall_policy(tool: &ITTool, os: PlatformOS) -> ToolUninstall
             ),
             deep_clean_items: Vec::new(),
             preserved_items: vec!["ดิสก์อิมเมจ Kali Linux และข้อมูลแล็บทั้งหมดภายใน WSL"],
+            deep_clean_default: false,
+            deep_clean_warning: None,
         };
     }
 
     if !is_tool_supported_on_os(tool, os) || !can_auto_install_tool_on_os(tool, os) {
-        let os_label = match os {
-            PlatformOS::Windows => "Windows",
-            PlatformOS::Macos => "macOS",
-        };
         let reason = if os == PlatformOS::Windows {
             "โปรแกรมนี้ไม่รองรับการถอนการติดตั้งอัตโนมัติบน Windows"
         } else {
             "โปรแกรมนี้ไม่รองรับการถอนการติดตั้งอัตโนมัติบน macOS"
         };
-        let _ = os_label;
         return ToolUninstallPolicy {
             can_auto_uninstall: false,
             protected_reason: Some(reason),
             deep_clean_items: Vec::new(),
             preserved_items: DEFAULT_PRESERVED_ITEMS.to_vec(),
+            deep_clean_default: false,
+            deep_clean_warning: None,
         };
     }
 
@@ -357,7 +364,13 @@ pub fn get_tool_uninstall_policy(tool: &ITTool, os: PlatformOS) -> ToolUninstall
                 preserved_items.push(*item);
             }
         }
-        for item in &DEFAULT_PRESERVED_ITEMS[..2] {
+        let custom_mentions_git_ssh = preserved_items
+            .iter()
+            .any(|s| s.contains(".gitconfig") || s.contains("Git/SSH") || s.contains(".ssh"));
+        for (idx, item) in DEFAULT_PRESERVED_ITEMS[..2].iter().enumerate() {
+            if idx == 1 && custom_mentions_git_ssh {
+                continue;
+            }
             if !preserved_items.contains(item) {
                 preserved_items.push(*item);
             }
@@ -366,11 +379,25 @@ pub fn get_tool_uninstall_policy(tool: &ITTool, os: PlatformOS) -> ToolUninstall
         preserved_items.extend_from_slice(DEFAULT_PRESERVED_ITEMS);
     }
 
+    let (deep_clean_default, deep_clean_warning) = match tool.id {
+        "vscode" => (
+            false,
+            Some("คำเตือน: การเลือกตัวเลือกนี้จะลบส่วนขยาย (Extensions) ใน ~/.vscode และการตั้งค่าทั้งหมด (settings.json / keybindings) ถาวร หากต้องการเก็บส่วนขยายไว้ให้ไม่ติ๊กช่องนี้"),
+        ),
+        "cursor" => (
+            false,
+            Some("คำเตือน: การเลือกตัวเลือกนี้จะลบส่วนขยาย (Extensions) ใน ~/.cursor และการตั้งค่าทั้งหมดของ Cursor ถาวร หากต้องการเก็บส่วนขยายไว้ให้ไม่ติ๊กช่องนี้"),
+        ),
+        _ => (true, None),
+    };
+
     ToolUninstallPolicy {
         can_auto_uninstall: true,
         protected_reason: None,
         deep_clean_items,
         preserved_items,
+        deep_clean_default,
+        deep_clean_warning,
     }
 }
 

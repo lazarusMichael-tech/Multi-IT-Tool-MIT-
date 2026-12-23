@@ -4,6 +4,7 @@ use mit_core::catalog_data::find_tool;
 use mit_core::install_progress::get_os_display_name;
 use mit_core::types::{DetectedHostOS, PlatformOS};
 use mit_core::uninstall_policy::{get_tool_uninstall_policy, get_uninstall_cli_preview};
+use crate::components::focus_trap::use_modal_focus_trap;
 use crate::icons::{EmblemSize, ToolEmblem, UiIcon};
 
 #[component]
@@ -18,10 +19,24 @@ pub fn UninstallConfirmModal(
 ) -> impl IntoView {
     let deep_clean = RwSignal::new(true);
     let confirmed_uninstall = RwSignal::new(false);
+    let dialog_ref = NodeRef::<leptos::html::Div>::new();
+    let is_open = Signal::derive(move || {
+        pending_tool_id
+            .get()
+            .as_deref()
+            .and_then(find_tool)
+            .is_some()
+    });
+    use_modal_focus_trap(is_open, dialog_ref);
 
     Effect::new(move |_| {
-        let _ = pending_tool_id.get();
-        deep_clean.set(true);
+        let default_clean = pending_tool_id
+            .get()
+            .as_deref()
+            .and_then(find_tool)
+            .map(|t| get_tool_uninstall_policy(t, selected_os.get_untracked()).deep_clean_default)
+            .unwrap_or(true);
+        deep_clean.set(default_clean);
         confirmed_uninstall.set(false);
     });
 
@@ -41,10 +56,14 @@ pub fn UninstallConfirmModal(
             let appending = is_appending_to_queue.get();
             let tool_id_confirm = tool.id.to_string();
 
+            let deep_clean_warning = policy.deep_clean_warning;
+
             view! {
                 <div
+                    node_ref=dialog_ref
+                    tabindex="-1"
                     data-testid="uninstall-confirm-modal"
-                    class="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-[2px]"
+                    class="fixed inset-0 z-[60] flex items-center justify-center p-4 sm:p-6 bg-slate-950/60 backdrop-blur-[2px] focus:outline-none"
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby="uninstall-confirm-title"
@@ -124,6 +143,12 @@ pub fn UninstallConfirmModal(
                                     <span class="block text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
                                         "จะดำเนินการเฉพาะเมื่อตัวจัดการแพ็กเกจถอนการติดตั้งตัวโปรแกรมหลักสำเร็จแล้วเท่านั้น"
                                     </span>
+                                    {deep_clean_warning.map(|warn| view! {
+                                        <span class="mt-1.5 flex items-start gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/45 border border-amber-200 dark:border-amber-800/70 text-[11px] font-medium text-amber-950 dark:text-amber-200">
+                                            <UiIcon name="alert-triangle" class="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                                            <span>{warn}</span>
+                                        </span>
+                                    })}
                                 </span>
                             </label>
 

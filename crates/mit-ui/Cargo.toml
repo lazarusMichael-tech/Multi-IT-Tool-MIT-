@@ -19,6 +19,8 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
   "Window",
   "Document",
+  "Node",
+  "NodeList",
   "Element",
   "HtmlElement",
   "HtmlAnchorElement",
@@ -38,5 +40,4 @@ web-sys = { version = "0.3", features = [
   "Url",
   "File",
   "FileList",
-  "FileReader",
 ] }

@@ -468,9 +468,17 @@ pub struct ToolUpdateInfo {
     pub available_version: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheckPayload {
+    #[serde(default = "default_true")]
+    pub ok: bool,
+    #[serde(default)]
+    pub error: Option<String>,
     #[serde(default)]
     pub os: Option<PlatformOS>,
     #[serde(default)]

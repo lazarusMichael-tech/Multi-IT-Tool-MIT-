@@ -5,10 +5,11 @@ use std::time::Duration;
 use chrono::Utc;
 
 use crate::installer::{
-    build_installer_command, execute_streaming_command, get_install_spec, is_brew_not_installed,
-    is_known_install_spec, is_manual_download_tool, is_safe_winget_id, is_winget_not_tracked,
-    match_winget_id_to_tool, strip_terminal_sequences, InstallFailure, InstallerState,
-    NativeInstallBatchResult, NativeInstallProgressEvent, PlatformInstallSpec, RunningJobGuard,
+    build_installer_command, compute_error_progress, execute_streaming_command, get_install_spec,
+    is_brew_not_installed, is_known_install_spec, is_manual_download_tool, is_safe_winget_id,
+    is_winget_not_tracked, match_winget_id_to_tool, strip_terminal_sequences,
+    terminate_process_tree, InstallFailure, InstallerState, NativeInstallBatchResult,
+    NativeInstallProgressEvent, PlatformInstallSpec, RunningJobGuard,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -727,7 +728,7 @@ fn is_symlink_or_reparse(meta: &std::fs::Metadata) -> bool {
     {
         use std::os::windows::fs::MetadataExt;
         const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        return (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
     }
     #[cfg(not(windows))]
     {
@@ -1040,20 +1041,116 @@ where
         };
     }
 
+    if run_result.timed_out {
+        let err_progress = compute_error_progress(
+            current_progress,
+            current_phase,
+            run_result.last_real_download_progress,
+        );
+        let msg = "การถอนการติดตั้งใช้เวลานานเกินกำหนดและถูกหยุดอัตโนมัติ (อาจมีหน้าต่าง UAC หรือตัวถอนการติดตั้งรอการกดยืนยันซ่อนอยู่ — ไม่ได้ล้างไฟล์ตกค้างเพื่อความปลอดภัย)".to_string();
+        on_progress(NativeInstallProgressEvent {
+            job_id,
+            tool_id: tool_id.clone(),
+            action: Some("uninstall"),
+            index: 1,
+            total: 1,
+            status: "error",
+            message: Some(msg.clone()),
+            log_line: None,
+            progress: Some(err_progress),
+            phase: Some("failed"),
+            transferred_text: last_transferred,
+        });
+        return NativeInstallBatchResult {
+            ok: false,
+            cancelled: false,
+            installed: Vec::new(),
+            failed: vec![InstallFailure { tool_id, error: msg }],
+            error: None,
+        };
+    }
+
     // Fallback on Windows: if the hardcoded ID isn't found in winget's DB (e.g. versioned Node/Python),
-    // query `winget list` read-only and retry once if a safe matching catalog ID is discovered.
+    // query `winget list` read-only (cancellable via `cancel_rx`) and retry once if a safe matching catalog ID is discovered.
     let first_code = run_result.exit_status.as_ref().ok().and_then(|s| s.code());
     if bin == "winget"
         && run_result.exit_status.as_ref().map(|s| !s.success()).unwrap_or(false)
         && is_winget_not_tracked(bin, first_code, &run_result.captured_lines)
     {
-        let mut list_cmd = build_installer_command(
-            "winget",
-            &["list", "--accept-source-agreements", "--disable-interactivity"],
-        );
-        if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(15), list_cmd.output()).await
-        {
-            let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut cancel_rx = state.cancel_tx.subscribe();
+        let mut list_cancelled = state.is_cancelled.load(Ordering::SeqCst);
+        let mut list_stdout: Option<String> = None;
+
+        if !list_cancelled {
+            let mut list_cmd = build_installer_command(
+                "winget",
+                &["list", "--accept-source-agreements", "--disable-interactivity"],
+            );
+            if let Ok(child) = list_cmd.spawn() {
+                let child_pid = child.id();
+                if let Ok(mut slot) = state.active_pid.lock() {
+                    *slot = child_pid;
+                }
+                if state.is_cancelled.load(Ordering::SeqCst) {
+                    list_cancelled = true;
+                    if let Some(pid) = child_pid {
+                        terminate_process_tree(pid);
+                    }
+                    drop(child);
+                } else {
+                    tokio::select! {
+                        biased;
+                        _ = cancel_rx.changed() => {
+                            list_cancelled = true;
+                            if let Some(pid) = child_pid {
+                                terminate_process_tree(pid);
+                            }
+                        }
+                        res = tokio::time::timeout(Duration::from_secs(15), child.wait_with_output()) => {
+                            match res {
+                                Ok(Ok(output)) => {
+                                    list_stdout = Some(String::from_utf8_lossy(&output.stdout).into_owned());
+                                }
+                                Err(_) => {
+                                    if let Some(pid) = child_pid {
+                                        terminate_process_tree(pid);
+                                    }
+                                }
+                                Ok(Err(_)) => {}
+                            }
+                        }
+                    }
+                }
+                if let Ok(mut slot) = state.active_pid.lock() {
+                    *slot = None;
+                }
+            }
+        }
+
+        if list_cancelled || state.is_cancelled.load(Ordering::SeqCst) {
+            on_progress(NativeInstallProgressEvent {
+                job_id,
+                tool_id: tool_id.clone(),
+                action: Some("uninstall"),
+                index: 1,
+                total: 1,
+                status: "cancelled",
+                message: Some("ยกเลิกการถอนการติดตั้งแล้ว".to_string()),
+                log_line: None,
+                progress: Some(current_progress),
+                phase: Some("cancelled"),
+                transferred_text: last_transferred,
+            });
+            return NativeInstallBatchResult {
+                ok: false,
+                cancelled: true,
+                installed: Vec::new(),
+                failed: Vec::new(),
+                error: None,
+            };
+        }
+
+        if let Some(stdout) = list_stdout {
             if let Some(found_id) = parse_winget_list_id_for_tool(&stdout, &tool_id) {
                 let already_tried = args_owned.iter().any(|a| a.eq_ignore_ascii_case(&found_id));
                 if !already_tried {
@@ -1098,6 +1195,11 @@ where
         }
 
         if let Some(msg) = run_result.spawn_error {
+            let err_progress = compute_error_progress(
+                current_progress,
+                current_phase,
+                run_result.last_real_download_progress,
+            );
             on_progress(NativeInstallProgressEvent {
                 job_id,
                 tool_id: tool_id.clone(),
@@ -1107,7 +1209,7 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
-                progress: Some(current_progress),
+                progress: Some(err_progress),
                 phase: Some("failed"),
                 transferred_text: last_transferred,
             });
@@ -1142,7 +1244,42 @@ where
                 error: None,
             };
         }
+
+        if run_result.timed_out {
+            let err_progress = compute_error_progress(
+                current_progress,
+                current_phase,
+                run_result.last_real_download_progress,
+            );
+            let msg = "การถอนการติดตั้งใช้เวลานานเกินกำหนดและถูกหยุดอัตโนมัติ (ไม่ได้ล้างไฟล์ตกค้างเพื่อความปลอดภัย)".to_string();
+            on_progress(NativeInstallProgressEvent {
+                job_id,
+                tool_id: tool_id.clone(),
+                action: Some("uninstall"),
+                index: 1,
+                total: 1,
+                status: "error",
+                message: Some(msg.clone()),
+                log_line: None,
+                progress: Some(err_progress),
+                phase: Some("failed"),
+                transferred_text: last_transferred,
+            });
+            return NativeInstallBatchResult {
+                ok: false,
+                cancelled: false,
+                installed: Vec::new(),
+                failed: vec![InstallFailure { tool_id, error: msg }],
+                error: None,
+            };
+        }
     }
+
+    let err_progress = compute_error_progress(
+        current_progress,
+        current_phase,
+        run_result.last_real_download_progress,
+    );
 
     match run_result.exit_status {
         Ok(status) if status.success() => {
@@ -1256,7 +1393,7 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
-                progress: Some(current_progress),
+                progress: Some(err_progress),
                 phase: Some("failed"),
                 transferred_text: last_transferred,
             });
@@ -1279,7 +1416,7 @@ where
                 status: "error",
                 message: Some(msg.clone()),
                 log_line: None,
-                progress: Some(current_progress),
+                progress: Some(err_progress),
                 phase: Some("failed"),
                 transferred_text: last_transferred,
             });

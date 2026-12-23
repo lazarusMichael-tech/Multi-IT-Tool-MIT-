@@ -10,8 +10,9 @@ use crate::compliance::{
 use crate::install_progress::{
     build_history_entries_from_job, build_history_entry_for_tool,
     calculate_overall_install_progress, create_initial_job_items, detect_host_os,
-    format_relative_time_thai, get_install_phase_label, is_os_mismatched,
-    parse_iso_timestamp, parse_progress_from_output_line, HostOSDetectInput,
+    format_relative_time_thai, format_relative_time_thai_with_offset, format_scan_timestamp_thai,
+    get_install_phase_label, is_os_mismatched, parse_iso_timestamp,
+    parse_progress_from_output_line, HostOSDetectInput,
 };
 use crate::install_queue::{
     append_tasks_to_install_job, cancel_all_pending_in_job, cancel_queued_tool_in_job,
@@ -21,8 +22,8 @@ use crate::install_queue::{
 };
 use crate::system_check::{
     create_idle_install_job, generate_system_check_script, merge_installed_state,
-    parse_system_check_result, reduce_install_progress_event, should_trigger_focus_rescan,
-    AUTO_RESCAN_COOLDOWN_MS,
+    parse_system_check_result, reduce_install_progress_event, sanitize_version_string,
+    should_trigger_focus_rescan, AUTO_RESCAN_COOLDOWN_MS,
 };
 use crate::toolkit_logic::{
     filter_commands, filter_tools, generate_install_script, get_category_counts,
@@ -225,6 +226,36 @@ fn install_progress_and_relative_thai_time() {
     assert_eq!(format_relative_time_thai("2026-12-20T09:00:00.000Z", now_ms), "3 ชั่วโมงที่แล้ว");
     assert_eq!(format_relative_time_thai("2026-12-19T10:00:00.000Z", now_ms), "เมื่อวาน");
     assert_eq!(format_relative_time_thai("2026-12-10T10:00:00.000Z", now_ms), "10 ธ.ค. 2569");
+    // Midnight ICT rollover for relative date (> 2 days ago)
+    assert_eq!(
+        format_relative_time_thai_with_offset("2026-12-10T18:30:00.000Z", now_ms, 420),
+        "11 ธ.ค. 2569"
+    );
+
+    // Local timezone conversion for scan timestamp (UTC+7 ICT = +420 min)
+    assert_eq!(
+        format_scan_timestamp_thai(Some("2026-12-23T06:00:00.000Z"), 420).as_deref(),
+        Some("23 ธ.ค. 2569 13:00")
+    );
+    // Crossing midnight into 00:00-06:59 ICT must advance day/month/BE year accurately
+    assert_eq!(
+        format_scan_timestamp_thai(Some("2026-12-23T17:30:00.000Z"), 420).as_deref(),
+        Some("24 ธ.ค. 2569 00:30")
+    );
+    assert_eq!(
+        format_scan_timestamp_thai(Some("2026-12-31T18:15:00.000Z"), 420).as_deref(),
+        Some("1 ม.ค. 2570 01:15")
+    );
+    // Input with explicit +07:00 offset (from PowerShell Get-Date -o) must not double-shift
+    assert_eq!(
+        format_scan_timestamp_thai(Some("2026-12-23T13:00:00+07:00"), 420).as_deref(),
+        Some("23 ธ.ค. 2569 13:00")
+    );
+    // Non-progress message containing 'o'/'O' must NOT be hidden as progress-only line
+    let err_pct = parse_progress_from_output_line("Error 50%", 12, InstallPhase::Downloading);
+    assert!(!err_pct.is_progress_only_line);
+    let bar_o = parse_progress_from_output_line("oooo 50%", 12, InstallPhase::Downloading);
+    assert!(bar_o.is_progress_only_line);
 
     let items = create_initial_job_items(&[s("vscode"), s("git")], "2026-12-20T16:00:00.000Z", &[], &[]);
     let mut state = InstallJobState {
@@ -334,7 +365,24 @@ fn fifo_queue_and_uninstall_policy() {
     assert!(!get_tool_uninstall_policy(wsl_ubuntu, PlatformOS::Windows).can_auto_uninstall);
     assert!(!get_tool_uninstall_policy(kali, PlatformOS::Windows).can_auto_uninstall);
     assert!(get_tool_uninstall_policy(kali, PlatformOS::Macos).can_auto_uninstall);
-    assert!(get_tool_uninstall_policy(vscode, PlatformOS::Windows).can_auto_uninstall);
+    let vscode_pol = get_tool_uninstall_policy(vscode, PlatformOS::Windows);
+    assert!(vscode_pol.can_auto_uninstall);
+    assert!(!vscode_pol.deep_clean_default, "vscode deep clean must be opt-in to protect ~/.vscode extensions");
+    assert!(vscode_pol.deep_clean_warning.is_some());
+
+    let git_pol = get_tool_uninstall_policy(git, PlatformOS::Windows);
+    assert!(git_pol.can_auto_uninstall);
+    assert!(git_pol.deep_clean_default);
+    assert_eq!(
+        git_pol.preserved_items.iter().filter(|s| s.contains(".gitconfig")).count(),
+        1,
+        "git uninstall policy must not duplicate .gitconfig mention"
+    );
+    assert_eq!(
+        git_pol.preserved_items.iter().filter(|s| s.contains("SSH")).count(),
+        1,
+        "git uninstall policy must not duplicate SSH mention"
+    );
     assert_eq!(
         get_uninstall_cli_preview(vscode, PlatformOS::Windows),
         "winget uninstall -e --id Microsoft.VisualStudioCode --purge"
@@ -411,6 +459,61 @@ PS C:\Users\Student> ./mit-system-check.ps1
     assert_eq!(parsed.ignored_ids, vec![s("unknown-app")]);
     assert_eq!(parsed.versions.get("git").map(|v| v.as_str()), Some("v2.47.1"));
 
+    // Sanitize version strings cleanly
+    assert_eq!(sanitize_version_string("git version 2.56.1.windows.2").as_deref(), Some("v2.56.1"));
+    assert_eq!(sanitize_version_string("1.151.1").as_deref(), Some("v1.151.1"));
+    assert_eq!(sanitize_version_string("V22.12.0").as_deref(), Some("v22.12.0"));
+    assert_eq!(sanitize_version_string("  ·  "), None);
+
+    // Attempt-3 false positive protection: free-form prose / error text must be rejected!
+    let prose = parse_system_check_result(
+        "Error: git not found, please go install python",
+        &all_ids,
+        "2026-12-20T07:00:00Z",
+    );
+    assert!(!prose.ok);
+    assert!(prose.installed_ids.is_empty());
+
+    let random_json = parse_system_check_result(
+        r#"{"error":"git not found"}"#,
+        &all_ids,
+        "2026-12-20T07:00:00Z",
+    );
+    assert!(!random_json.ok);
+
+    let mixed_list = parse_system_check_result(
+        "error, git, python",
+        &all_ids,
+        "2026-12-20T07:00:00Z",
+    );
+    assert!(!mixed_list.ok);
+
+    // Valid explicit structured lists still work
+    let json_arr = parse_system_check_result(
+        r#"["vscode", "git", "unknown-app"]"#,
+        &all_ids,
+        "2026-12-20T07:00:00Z",
+    );
+    assert!(json_arr.ok);
+    assert_eq!(json_arr.installed_ids, vec![s("vscode"), s("git")]);
+    assert_eq!(json_arr.ignored_ids, vec![s("unknown-app")]);
+
+    let clean_csv = parse_system_check_result(
+        "vscode, git, nodejs",
+        &all_ids,
+        "2026-12-20T07:00:00Z",
+    );
+    assert!(clean_csv.ok);
+    assert_eq!(clean_csv.installed_ids, vec![s("vscode"), s("git"), s("nodejs")]);
+
+    let clean_lines = parse_system_check_result(
+        "vscode\ngit\npython\n",
+        &all_ids,
+        "2026-12-20T07:00:00Z",
+    );
+    assert!(clean_lines.ok);
+    assert_eq!(clean_lines.installed_ids, vec![s("vscode"), s("git"), s("python")]);
+
     assert_eq!(
         merge_installed_state(&[s("vscode")], &[s("git"), s("vscode")], false),
         vec![s("vscode"), s("git")]
@@ -447,6 +550,7 @@ fn tauri_config_csp_versions_and_nsis_hooks() {
     let conf_raw = fs::read_to_string(root.join("src-tauri/tauri.conf.json")).unwrap();
     let conf: serde_json::Value = serde_json::from_str(&conf_raw).unwrap();
 
+    assert_eq!(conf["identifier"], "com.mit.multiittool.rust");
     assert_eq!(conf["app"]["withGlobalTauri"], false);
     assert_eq!(conf["app"]["windows"][0]["dragDropEnabled"], false);
     assert_eq!(conf["build"]["devUrl"], "http://localhost:1420");
