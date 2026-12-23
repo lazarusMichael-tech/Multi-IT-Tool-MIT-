@@ -73,7 +73,7 @@ pub fn is_trusted_webview_url_with_mode(url: &Url, is_dev: bool) -> bool {
     if is_dev
         && url.scheme() == "http"
         && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
-        && url.port() == Some(3000)
+        && url.port() == Some(1420)
     {
         return true;
     }
@@ -143,6 +143,14 @@ mod tests {
             false
         ));
         assert!(is_trusted_webview_url_with_mode(
+            &Url::parse("http://localhost:1420/").unwrap(),
+            true
+        ));
+        assert!(!is_trusted_webview_url_with_mode(
+            &Url::parse("http://localhost:1420/").unwrap(),
+            false
+        ));
+        assert!(!is_trusted_webview_url_with_mode(
             &Url::parse("http://localhost:3000/").unwrap(),
             true
         ));

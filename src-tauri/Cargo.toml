@@ -1,6 +1,6 @@
 [package]
 name = "multi-it-tool"
-version = "1.10.1"
+version = "1.11.0"
 description = "Multi IT Tool (MIT) — ศูนย์รวมเครื่องมือ คู่มือติดตั้ง และระบบติดตั้งอัตโนมัติสำหรับนักศึกษาสายไอที"
 authors = ["Multi IT Tool"]
 edition = "2021"
@@ -22,3 +22,10 @@ regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 url = "2"
 open = "5"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

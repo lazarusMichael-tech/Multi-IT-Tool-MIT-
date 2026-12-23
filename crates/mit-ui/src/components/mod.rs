@@ -1,0 +1,11 @@
+pub mod catalog_view;
+pub mod compliance_modal;
+pub mod copy_button;
+pub mod downloads_view;
+pub mod install_consent_modal;
+pub mod os_mismatch_modal;
+pub mod script_builder_modal;
+pub mod sidebar;
+pub mod system_check_modal;
+pub mod tool_detail_view;
+pub mod uninstall_confirm_modal;

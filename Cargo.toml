@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/mit-core", "crates/mit-ui"]
+exclude = ["src-tauri"]
+
+[workspace.package]
+version = "1.11.0"
+edition = "2021"
+authors = ["Multi IT Tool"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = false
+
+[profile.wasm-dev]
+inherits = "dev"
+opt-level = 1

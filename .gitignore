@@ -9,6 +9,8 @@ coverage/
 release/
 src-tauri/target/
 src-tauri/gen/
+target/
+src/pkg/
 .tmp.drivedownload/
 .tmp.driveupload/
 .aistudio/

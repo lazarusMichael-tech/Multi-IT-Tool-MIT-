@@ -15,9 +15,10 @@ Every time code, features, tools, fixes, or UI text are modified or added, you *
 ### Files That Must Always Stay Synchronized on Every Bump
 1. `package.json` (`"version"`)
 2. `package-lock.json` (root package `"version"` fields at top of file)
-3. `src-tauri/Cargo.toml` (`[package] version`)
-4. `src-tauri/Cargo.lock` (`[[package]] name = "multi-it-tool" version`)
-5. `src-tauri/tauri.conf.json` (`"version"`)
+3. `Cargo.toml` (`[workspace.package] version`) & `Cargo.lock`
+4. `src-tauri/Cargo.toml` (`[package] version`)
+5. `src-tauri/Cargo.lock` (`[[package]] name = "multi-it-tool" version`)
+6. `src-tauri/tauri.conf.json` (`"version"`)
 
 > **Mandatory follow-up on every bump**: Also perform **Section 3 (Automatic Old-Version Build Cleanup)** immediately after bumping/building the new version so stale Rust/Tauri build caches (~1.5 GB per version) do not accumulate.
 
@@ -36,6 +37,7 @@ Every time code, features, tools, fixes, or UI text are modified or added, you *
 - `1.9.1` — Removed `obsidian` from `year1-essentials` Starter Pack ("ชุดนักศึกษา IT ปี 1")
 - `1.10.0` — Added `Rust (rustup & Cargo)`, `R (Statistical Computing)`, `RStudio Desktop`, `PHP (Standalone CLI)`, and `Bun (JS/TS Runtime)` (71 tools: 61 native installable + 10 manual ISO/portal)
 - `1.10.1` — Tuned default desktop window to centered `1160x720` (`minHeight: 640`, `center: true`) and refined sidebar/header vertical density so all 10 categories fit cleanly
+- `1.11.0` — Migrated entire Frontend UI and business logic to Full-Stack Rust (`crates/mit-core` + `crates/mit-ui` Leptos 0.7 CSR WebAssembly), pruned JS runtime dependencies, tuned Cargo release profiles, and moved dev/preview port from `3000` to `1420`
 
 ---
 
