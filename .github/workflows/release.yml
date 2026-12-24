@@ -52,6 +52,16 @@ jobs:
       - name: Build Windows NSIS bundle
         run: npm run desktop:win
 
+      - name: Build Windows MSIX package (Microsoft Store)
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ secrets.MSIX_IDENTITY_NAME }}
+          MSIX_PUBLISHER: ${{ secrets.MSIX_PUBLISHER }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ secrets.MSIX_PUBLISHER_DISPLAY_NAME }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release-win | Out-Null
+          node scripts/build-msix.mjs --out-dir release-win
+
       - name: Collect Windows artifacts and SHA-256 checksum
         shell: pwsh
         run: |
@@ -59,8 +69,12 @@ jobs:
           $exe = Get-ChildItem -Path src-tauri\target\release\bundle\nsis -Filter '*.exe' | Select-Object -First 1
           if (-not $exe) { throw 'NSIS installer .exe not found' }
           Copy-Item -Path $exe.FullName -Destination release-win\
-          $hash = (Get-FileHash -Path $exe.FullName -Algorithm SHA256).Hash.ToLower()
-          "$hash  $($exe.Name)" | Out-File -FilePath release-win\SHA256SUMS-windows.txt -Encoding ascii
+          $checksumLines = @()
+          foreach ($file in Get-ChildItem -Path release-win -File | Where-Object { $_.Extension -in '.exe', '.msix' } | Sort-Object Name) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLower()
+            $checksumLines += "$hash  $($file.Name)"
+          }
+          $checksumLines | Out-File -FilePath release-win\SHA256SUMS-windows.txt -Encoding ascii
 
       - name: Upload Windows build artifact
         uses: actions/upload-artifact@v4

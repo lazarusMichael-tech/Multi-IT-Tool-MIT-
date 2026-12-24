@@ -62,6 +62,7 @@ npm test
 
 # บิลด์ตัวติดตั้ง Desktop (Release)
 npm run desktop:win    # Windows NSIS (.exe)
+npm run desktop:msix   # Windows MSIX (.msix สำหรับ Microsoft Store — ต้องบิลด์ desktop:win ก่อน)
 npm run desktop:mac    # macOS (.dmg / .app)
 ```
 
@@ -69,9 +70,15 @@ npm run desktop:mac    # macOS (.dmg / .app)
 
 ## การเผยแพร่และข้อกำหนดร้านค้า (Distribution & Store Notes)
 
-- **Microsoft Store (Windows)**: รองรับการส่งแอปแบบ **Win32 Desktop Installer (NSIS `.exe`)** ผ่าน Microsoft Partner Center โดยชี้ URL ดาวน์โหลดจาก GitHub Releases และใช้ [PRIVACY.md](PRIVACY.md) เป็นนโยบายความเป็นส่วนตัว (ตัวติดตั้ง NSIS รองรับ `/S` silent install/uninstall และล้างแคช WebView2 อัตโนมัติเมื่อถอนการติดตั้ง)
+- **Microsoft Store (Windows — MSIX)**: แนะนำให้ส่งเป็นไฟล์ **`.msix` (`runFullTrust`)** เพราะ Microsoft จะ **re-sign ให้อัตโนมัติฟรี** หลังผ่านการตรวจสอบและไม่ติดคำเตือน SmartScreen
+  - จองชื่อแอปใน [Microsoft Partner Center](https://partner.microsoft.com/dashboard) (เลือก **MSIX or PWA app**) แล้วคัดลอกค่า 3 ตัวจาก **Product management → Product identity** มาใส่เป็น GitHub Repository Secrets (หรือ Environment Variables เมื่อรัน `npm run desktop:msix`):
+    - `MSIX_IDENTITY_NAME` (`Package/Identity/Name`)
+    - `MSIX_PUBLISHER` (`Package/Identity/Publisher`)
+    - `MSIX_PUBLISHER_DISPLAY_NAME` (`Package/Properties/PublisherDisplayName`)
+  - ใช้ [PRIVACY.md](PRIVACY.md) เป็นนโยบายความเป็นส่วนตัว (`https://github.com/lazarusMichael-tech/Multi-IT-Tool-MIT-/blob/main/PRIVACY.md`)
+  - นอกจากนี้ยังคงบิลด์ตัวติดตั้ง Win32 NSIS `.exe` (`/S` silent install/uninstall) สำหรับแจกจ่ายโดยตรงผ่าน GitHub Releases
 - **macOS (Direct Distribution + Apple Notarization)**: เนื่องจากฟีเจอร์หลักของ MIT คือการเรียก `Homebrew` (`brew install/upgrade/uninstall`), สแกน `/Applications`, และตรวจสุขภาพเครื่องผ่าน CLI ซึ่งขัดกับข้อบังคับ **App Sandbox** และ **Guideline 2.5.2** ของ Mac App Store แนะนำให้แจกจ่ายฝั่ง macOS ผ่านไฟล์ `.dmg` ที่เซ็นด้วย **Apple Developer ID Application + Notarization** (เช่นเดียวกับ VS Code, Docker Desktop และ iTerm2) โดยรองรับ workflow อัตโนมัติไว้แล้วใน `.github/workflows/release.yml`
-- **ปล่อยเวอร์ชันใหม่ผ่าน GitHub Releases**: เมื่อ `git tag v1.12.1 && git push origin v1.12.1` ระบบ GitHub Actions จะบิลด์ทั้ง Windows NSIS `.exe` + macOS Universal `.dmg` พร้อมไฟล์ `SHA256SUMS.txt` และสร้าง Draft Release ให้ตรวจสอบอัตโนมัติ
+- **ปล่อยเวอร์ชันใหม่ผ่าน GitHub Releases**: เมื่อ `git tag v1.13.0 && git push origin v1.13.0` ระบบ GitHub Actions จะบิลด์ทั้ง Windows NSIS `.exe` + Windows MSIX `.msix` + macOS Universal `.dmg` พร้อมไฟล์ `SHA256SUMS.txt` และสร้าง Draft Release ให้ตรวจสอบอัตโนมัติ
 
 ## สัญญาอนุญาต (License)
 
