@@ -44,6 +44,7 @@ Every time code, features, tools, fixes, or UI text are modified or added, you *
 - `1.12.1` — Disk-bloat & build-cache hardening: set `[profile.dev]` `debug = "line-tables-only"` and third-party/`mit-ui`/`wasm-dev` `debug = 0` in workspace & `src-tauri` `Cargo.toml`, scoped `npm test` & CI to `cargo test -p mit-core` (eliminating multi-GB native `libmit_ui.rlib` artifacts), added `CARGO_TARGET_DIR` support in `scripts/build-wasm.mjs`, expanded Section 3 cache pruning to root `target/` build/incremental folders, and cleaned stale `target/` & `src-tauri/target/` caches
 - `1.13.0` — Added Microsoft Store MSIX packaging pipeline (`packaging/msix/AppxManifest.template.xml`, `scripts/build-msix.mjs`, `npm run desktop:msix`) with `runFullTrust` capability, Thai/English resources, exact Store icon assets, Partner Center identity env/secrets support, and automated `.msix` build in `.github/workflows/release.yml`
 - `1.14.0` — Added opt-in native Windows Desktop shortcut button (`สร้างทางลัดบน Desktop`) in the sidebar using `IShellLinkW` + `IPersistFile` COM APIs (zero shell execution, supports both MSIX `shell:AppsFolder\<PFN>!App` and standalone Win32 `.exe`) with status detection and Toast feedback
+- `1.15.0` — Added one-time Desktop shortcut prompt modal (`DesktopShortcutPromptModal`) on Windows when no Desktop shortcut exists yet, with `สร้างทางลัด` and `ไม่ต้องถามอีก` actions persisted in `localStorage` (`mit_desktop_shortcut_prompt_dismissed`)
 
 ---
 

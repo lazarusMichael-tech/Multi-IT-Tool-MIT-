@@ -1,6 +1,7 @@
 pub mod catalog_view;
 pub mod compliance_modal;
 pub mod copy_button;
+pub mod desktop_shortcut_prompt_modal;
 pub mod downloads_view;
 pub mod focus_trap;
 pub mod install_consent_modal;

@@ -39,6 +39,7 @@ use crate::bridge::{
 };
 use crate::components::catalog_view::CatalogView;
 use crate::components::compliance_modal::ComplianceModal;
+use crate::components::desktop_shortcut_prompt_modal::DesktopShortcutPromptModal;
 use crate::components::downloads_view::DownloadsView;
 use crate::components::install_consent_modal::InstallConsentModal;
 use crate::components::os_mismatch_modal::{
@@ -62,6 +63,7 @@ const KEY_LAST_SCAN_AT: &str = "mit_last_scan_at";
 const KEY_QUEUE: &str = "mit_install_queue";
 const KEY_HISTORY: &str = "mit_download_history";
 const KEY_HIDE_UNSUPPORTED_OS: &str = "mit_hide_unsupported_os";
+const KEY_DESKTOP_SHORTCUT_DISMISSED: &str = "mit_desktop_shortcut_prompt_dismissed";
 const MAX_HISTORY_ENTRIES: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +172,7 @@ pub fn App() -> impl IntoView {
     let is_running_doctor = RwSignal::new(false);
     let desktop_shortcut_supported = RwSignal::new(false);
     let desktop_shortcut_exists = RwSignal::new(false);
+    let is_shortcut_prompt_open = RwSignal::new(false);
     let toast_notice = RwSignal::new(Option::<ToastNotice>::None);
     let toast_timer: StoredValue<Option<TimeoutHandle>, LocalStorage> = StoredValue::new_local(None);
     let install_job = RwSignal::new(create_idle_install_job());
@@ -396,12 +399,27 @@ pub fn App() -> impl IntoView {
         });
     });
 
+    let handle_dismiss_shortcut_prompt = Callback::new(move |_: ()| {
+        is_shortcut_prompt_open.set(false);
+        save_json(KEY_DESKTOP_SHORTCUT_DISMISSED, &true);
+    });
+
+    let handle_confirm_shortcut_prompt = Callback::new(move |_: ()| {
+        is_shortcut_prompt_open.set(false);
+        save_json(KEY_DESKTOP_SHORTCUT_DISMISSED, &true);
+        handle_create_desktop_shortcut.run(());
+    });
+
     // Launch & focus auto-scan (120s cooldown)
     if is_native {
         spawn_local(async move {
             if let Ok(status) = get_desktop_shortcut_status().await {
                 desktop_shortcut_supported.set(status.supported);
                 desktop_shortcut_exists.set(status.exists);
+                let dismissed = load_json::<bool>(KEY_DESKTOP_SHORTCUT_DISMISSED).unwrap_or(false);
+                if status.supported && !status.exists && !dismissed {
+                    is_shortcut_prompt_open.set(true);
+                }
             }
         });
         trigger_native_scan.run(());
@@ -687,6 +705,7 @@ pub fn App() -> impl IntoView {
                     })
                     .unwrap_or(false);
                 let any_modal_open = os_mismatch_req.get_untracked().is_some()
+                    || is_shortcut_prompt_open.get_untracked()
                     || is_compliance_modal_open.get_untracked()
                     || pending_uninstall_id.get_untracked().is_some()
                     || pending_install_ids.get_untracked().is_some()
@@ -701,6 +720,9 @@ pub fn App() -> impl IntoView {
             } else if key == "Escape" {
                 if os_mismatch_req.get_untracked().is_some() {
                     os_mismatch_req.set(None);
+                } else if is_shortcut_prompt_open.get_untracked() {
+                    is_shortcut_prompt_open.set(false);
+                    save_json(KEY_DESKTOP_SHORTCUT_DISMISSED, &true);
                 } else if is_compliance_modal_open.get_untracked() {
                     is_compliance_modal_open.set(false);
                 } else if pending_uninstall_id.get_untracked().is_some() {
@@ -1589,6 +1611,12 @@ pub fn App() -> impl IntoView {
                     is_script_modal_open.set(true);
                 })
                 on_open_tool=handle_select_tool
+            />
+
+            <DesktopShortcutPromptModal
+                is_open=is_shortcut_prompt_open.into()
+                on_confirm=handle_confirm_shortcut_prompt
+                on_dismiss=handle_dismiss_shortcut_prompt
             />
 
             <InstallConsentModal
