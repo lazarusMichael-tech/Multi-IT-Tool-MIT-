@@ -11,8 +11,14 @@ jobs:
     name: Clippy, Unit Tests & WASM Build
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          gh auth setup-git
+          REF="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          git clone --depth=1 --branch "$REF" "https://github.com/${GITHUB_REPOSITORY}.git" .
 
       - name: Setup Rust toolchain (with wasm32 target)
         uses: dtolnay/rust-toolchain@stable
