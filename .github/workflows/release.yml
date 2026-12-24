@@ -5,6 +5,16 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Which platform(s) to build'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - macos-only
+          - windows-only
 
 permissions:
   contents: write
@@ -12,6 +22,7 @@ permissions:
 jobs:
   build-windows:
     name: Build Windows NSIS Installer
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'macos-only'
     runs-on: windows-latest
     steps:
       - name: Checkout repository (SHA-256 compatible)
@@ -84,7 +95,8 @@ jobs:
 
   build-macos:
     name: Build macOS Universal DMG
-    runs-on: macos-latest
+    if: github.event_name != 'workflow_dispatch' || inputs.platform != 'windows-only'
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository (SHA-256 compatible)
         env:
