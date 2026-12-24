@@ -1,12 +1,18 @@
 use std::collections::{HashMap, HashSet};
 use leptos::prelude::*;
-use mit_core::catalog_data::{find_tool, STARTER_PACKS};
+use mit_core::catalog_data::{find_tool, IT_TOOLS, STARTER_PACKS};
 use mit_core::install_progress::{get_install_phase_label, get_os_display_name, is_os_mismatched};
 use mit_core::install_queue::is_tool_active_or_queued_in_job;
-use mit_core::toolkit_logic::{can_auto_install_tool_on_os, generate_install_script};
+use mit_core::toolkit_logic::{
+    can_auto_install_tool_on_os, export_custom_pack_json, generate_install_script,
+    parse_custom_pack_json,
+};
 use mit_core::types::{
     DetectedHostOS, ITTool, InstallAction, InstallJobState, InstallStatus, PlatformOS,
 };
+use wasm_bindgen::JsCast;
+use wasm_bindgen_futures::{spawn_local, JsFuture};
+use crate::bridge::{now_iso_string, trigger_text_download};
 use crate::components::copy_button::CopyButton;
 use crate::components::focus_trap::use_modal_focus_trap;
 use crate::icons::{EmblemSize, PlatformIcon, ToolEmblem, UiIcon};
@@ -35,14 +41,68 @@ pub fn ScriptBuilderModal(
     on_switch_to_host: Callback<()>,
     on_remove_from_queue: Callback<String>,
     on_clear_queue: Callback<()>,
-    on_apply_starter_pack: Callback<&'static str>,
+    on_apply_starter_pack: Callback<(&'static str, bool)>,
+    on_import_pack: Callback<(Vec<String>, bool, Option<String>)>,
+    on_export_pack_notice: Callback<usize>,
     on_native_install_batch: Callback<Vec<String>>,
     on_request_script_download: Callback<ScriptDownloadRequest>,
     on_open_downloads: Callback<()>,
     on_cancel_install: Callback<()>,
 ) -> impl IntoView {
     let dialog_ref = NodeRef::<leptos::html::Div>::new();
+    let pack_file_ref = NodeRef::<leptos::html::Input>::new();
+    let append_pack_mode = RwSignal::new(false);
+    let pack_feedback = RwSignal::new(Option::<(bool, String)>::None);
     use_modal_focus_trap(is_open, dialog_ref);
+
+    let on_pack_file_change = move |ev: web_sys::Event| {
+        let Some(target) = ev.target() else { return };
+        let Ok(input_el) = target.dyn_into::<web_sys::HtmlInputElement>() else { return };
+        let Some(files) = input_el.files() else { return };
+        let Some(file) = files.get(0) else { return };
+        input_el.set_value("");
+        let append = append_pack_mode.get_untracked();
+        spawn_local(async move {
+            match JsFuture::from(file.text()).await {
+                Ok(val) => {
+                    let Some(text) = val.as_string() else {
+                        let _ = pack_feedback.try_set(Some((false, "ไม่สามารถอ่านข้อความจากไฟล์โปรไฟล์ได้".to_string())));
+                        return;
+                    };
+                    let valid_ids: Vec<&'static str> = IT_TOOLS.iter().map(|t| t.id).collect();
+                    let parsed = parse_custom_pack_json(&text, &valid_ids);
+                    if !parsed.ok {
+                        let _ = pack_feedback.try_set(Some((
+                            false,
+                            parsed.error.unwrap_or_else(|| "รูปแบบไฟล์โปรไฟล์ไม่ถูกต้อง".to_string()),
+                        )));
+                        return;
+                    }
+                    let count = parsed.tool_ids.len();
+                    let ignored_note = if !parsed.ignored_ids.is_empty() {
+                        format!(" (ข้ามรหัสที่ไม่รองรับ {} รายการ)", parsed.ignored_ids.len())
+                    } else {
+                        String::new()
+                    };
+                    let label = parsed
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| "Custom Pack".to_string());
+                    on_import_pack.run((parsed.tool_ids, append, parsed.name));
+                    let _ = pack_feedback.try_set(Some((
+                        true,
+                        format!(
+                            "นำเข้าโปรไฟล์ \"{label}\" แล้ว ({count} โปรแกรม · {}){ignored_note}",
+                            if append { "เพิ่มต่อท้ายคิว" } else { "แทนที่คิวเดิม" }
+                        ),
+                    )));
+                }
+                Err(_) => {
+                    let _ = pack_feedback.try_set(Some((false, "ไม่สามารถอ่านไฟล์ที่เลือกได้".to_string())));
+                }
+            }
+        });
+    };
 
     // Fine-grained memos decoupled from per-tick progress updates on `install_job`.
     let is_job_running = Memo::new(move |_| install_job.with(|j| j.is_running));
@@ -224,13 +284,42 @@ pub fn ScriptBuilderModal(
                             </div>
 
                             <div class="flex flex-wrap items-center gap-2">
-                                <span class="text-xs text-slate-500 dark:text-slate-400">"โหลดชุดแนะนำ:"</span>
+                                <span class="text-xs text-slate-500 dark:text-slate-400">"ชุดแนะนำ:"</span>
+                                <div role="group" aria-label="โหมดการโหลดชุดแนะนำ" class="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md text-[11px]">
+                                    <button
+                                        type="button"
+                                        on:click=move |_| append_pack_mode.set(false)
+                                        aria-pressed=move || (!append_pack_mode.get()).to_string()
+                                        class=move || if !append_pack_mode.get() {
+                                            "px-2 py-0.5 font-semibold rounded bg-white text-slate-900 shadow-2xs dark:bg-slate-950 dark:text-white cursor-pointer"
+                                        } else {
+                                            "px-2 py-0.5 text-slate-600 dark:text-slate-400 cursor-pointer"
+                                        }
+                                    >
+                                        "แทนที่คิว"
+                                    </button>
+                                    <button
+                                        type="button"
+                                        on:click=move |_| append_pack_mode.set(true)
+                                        aria-pressed=move || append_pack_mode.get().to_string()
+                                        class=move || if append_pack_mode.get() {
+                                            "px-2 py-0.5 font-semibold rounded bg-white text-slate-900 shadow-2xs dark:bg-slate-950 dark:text-white cursor-pointer"
+                                        } else {
+                                            "px-2 py-0.5 text-slate-600 dark:text-slate-400 cursor-pointer"
+                                        }
+                                    >
+                                        "เพิ่มเข้าคิว"
+                                    </button>
+                                </div>
                                 {STARTER_PACKS.iter().map(|pack| {
                                     let pid = pack.id;
                                     view! {
                                         <button
                                             type="button"
-                                            on:click=move |_| on_apply_starter_pack.run(pid)
+                                            on:click=move |_| {
+                                                pack_feedback.set(None);
+                                                on_apply_starter_pack.run((pid, append_pack_mode.get_untracked()));
+                                            }
                                             class="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer"
                                         >
                                             {pack.name}
@@ -240,23 +329,83 @@ pub fn ScriptBuilderModal(
                             </div>
                         </div>
 
+                        {move || pack_feedback.get().map(|(ok, msg)| view! {
+                            <div
+                                role=if ok { "status" } else { "alert" }
+                                class=if ok {
+                                    "px-3.5 py-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 flex items-center justify-between gap-3 text-xs text-emerald-800 dark:text-emerald-300"
+                                } else {
+                                    "px-3.5 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 flex items-center justify-between gap-3 text-xs text-rose-700 dark:text-rose-300"
+                                }
+                            >
+                                <span>{msg}</span>
+                                <button type="button" on:click=move |_| pack_feedback.set(None) class="font-semibold hover:underline cursor-pointer shrink-0">"ปิด"</button>
+                            </div>
+                        })}
+
                         <div class="grid grid-cols-1 lg:grid-cols-5 gap-6">
                             <div class="lg:col-span-2 space-y-3">
-                                <div class="flex items-center justify-between">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
                                     <h3 class="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                         "โปรแกรมในคิว ("
                                         <span class="font-mono tabular-nums">{move || queued_tools.with(|t| t.len())}</span>
                                         ")"
                                     </h3>
-                                    <Show when=move || !queued_tools.with(|t| t.is_empty())>
+                                    <div class="flex items-center gap-2">
+                                        <input
+                                            node_ref=pack_file_ref
+                                            type="file"
+                                            accept=".json,.mitpack.json"
+                                            on:change=on_pack_file_change
+                                            class="hidden"
+                                        />
                                         <button
                                             type="button"
-                                            on:click=move |_| on_clear_queue.run(())
-                                            class="text-xs text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                                            data-testid="import-pack-btn"
+                                            on:click=move |_| {
+                                                if let Some(el) = pack_file_ref.get() {
+                                                    el.click();
+                                                }
+                                            }
+                                            title="นำเข้าชุดโปรแกรมจากไฟล์ .mitpack.json"
+                                            class="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                                         >
-                                            "ล้างคิวทั้งหมด"
+                                            <UiIcon name="upload" class="w-3 h-3" />
+                                            <span>"นำเข้าชุด"</span>
                                         </button>
-                                    </Show>
+                                        <button
+                                            type="button"
+                                            data-testid="export-pack-btn"
+                                            disabled=move || queued_tools.with(|t| t.is_empty())
+                                            on:click=move |_| {
+                                                let ids = queue_ids.get_untracked();
+                                                let valid_ids: Vec<&'static str> = IT_TOOLS.iter().map(|t| t.id).collect();
+                                                let json = export_custom_pack_json(
+                                                    "MIT Lab Pack",
+                                                    &ids,
+                                                    &valid_ids,
+                                                    selected_os.get_untracked(),
+                                                    &now_iso_string(),
+                                                );
+                                                trigger_text_download("mit-lab-pack.mitpack.json", &json);
+                                                on_export_pack_notice.run(ids.len());
+                                            }
+                                            title="ส่งออกคิวปัจจุบันเป็นไฟล์ .mitpack.json สำหรับแชร์ให้เพื่อนหรือห้องแล็บ"
+                                            class="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-45 transition-colors cursor-pointer"
+                                        >
+                                            <UiIcon name="download" class="w-3 h-3" />
+                                            <span>"ส่งออก .mitpack"</span>
+                                        </button>
+                                        <Show when=move || !queued_tools.with(|t| t.is_empty())>
+                                            <button
+                                                type="button"
+                                                on:click=move |_| on_clear_queue.run(())
+                                                class="text-xs text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                                            >
+                                                "ล้างคิว"
+                                            </button>
+                                        </Show>
+                                    </div>
                                 </div>
 
                                 <Show

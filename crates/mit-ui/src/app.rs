@@ -16,12 +16,13 @@ use mit_core::system_check::{
     should_trigger_focus_rescan, AUTO_RESCAN_COOLDOWN_MS,
 };
 use mit_core::toolkit_logic::{
-    can_auto_install_tool_on_os, filter_tools, get_category_counts, toggle_id_in_list,
+    can_auto_install_tool_on_os, filter_tools_extended, get_category_counts, merge_queue_ids,
+    toggle_id_in_list, CatalogFilterOptions,
 };
 use mit_core::types::{
-    DetectedHostOS, DownloadHistoryEntry, HistoryMethod, HistoryStatus, ITTool, InstallAction,
-    InstallComplexity, InstallPhase, InstallStatus, PlatformOS,
-    QueuedInstallTask, ToolCategoryId, ToolUpdateInfo,
+    DetectedHostOS, DownloadHistoryEntry, EnvDoctorReport, HistoryMethod, HistoryStatus, ITTool,
+    InstallAction, InstallComplexity, InstallPhase, InstallStatus, InstallStatusFilter,
+    PlatformOS, QueuedInstallTask, ToolCategoryId, ToolUpdateInfo,
 };
 use mit_core::uninstall_policy::get_tool_uninstall_policy;
 use wasm_bindgen::closure::Closure;
@@ -31,8 +32,9 @@ use wasm_bindgen_futures::spawn_local;
 use crate::bridge::{
     cancel_install, check_available_updates, detect_browser_host_os, install_tool,
     is_tauri_runtime, listen_install_progress, load_json, now_iso_string, now_ms,
-    open_external_url, save_json, scan_installed_tools, scroll_to_top, sleep_ms, storage_get,
-    storage_remove, storage_set, sync_html_dark_class, trigger_text_download, uninstall_tool, win,
+    open_external_url, run_env_doctor, save_json, scan_installed_tools, schedule_timeout,
+    scroll_to_top, sleep_ms, storage_get, storage_remove, storage_set, sync_html_dark_class,
+    trigger_text_download, uninstall_tool, win, TimeoutHandle,
 };
 use crate::components::catalog_view::CatalogView;
 use crate::components::compliance_modal::ComplianceModal;
@@ -58,7 +60,21 @@ const KEY_INSTALLED_VERSIONS: &str = "mit_installed_versions";
 const KEY_LAST_SCAN_AT: &str = "mit_last_scan_at";
 const KEY_QUEUE: &str = "mit_install_queue";
 const KEY_HISTORY: &str = "mit_download_history";
+const KEY_HIDE_UNSUPPORTED_OS: &str = "mit_hide_unsupported_os";
 const MAX_HISTORY_ENTRIES: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToastKind {
+    Info,
+    Success,
+    Warn,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ToastNotice {
+    kind: ToastKind,
+    text: String,
+}
 
 #[derive(Default)]
 struct WorkerState {
@@ -69,6 +85,7 @@ struct WorkerState {
     last_auto_scan_ms: Option<f64>,
     is_scanning: bool,
     is_checking_updates: bool,
+    is_running_doctor: bool,
     has_saved_os_pref: bool,
     pending_open_downloads: bool,
 }
@@ -105,6 +122,8 @@ pub fn App() -> impl IntoView {
     let active_view = RwSignal::new(ActiveView::Catalog);
     let active_category = RwSignal::new(ToolCategoryId::All);
     let complexity_filter = RwSignal::new(Option::<InstallComplexity>::None);
+    let status_filter = RwSignal::new(InstallStatusFilter::All);
+    let hide_unsupported_os = RwSignal::new(storage_get(KEY_HIDE_UNSUPPORTED_OS).as_deref() == Some("true"));
     let selected_tool_id = RwSignal::new(Option::<String>::None);
     let search_query = RwSignal::new(String::new());
     let favorites = RwSignal::new(
@@ -145,7 +164,20 @@ pub fn App() -> impl IntoView {
     let available_updates = RwSignal::new(HashMap::<String, ToolUpdateInfo>::new());
     let is_checking_updates = RwSignal::new(false);
     let has_checked_updates = RwSignal::new(false);
+    let update_check_error = RwSignal::new(Option::<String>::None);
+    let doctor_report = RwSignal::new(Option::<EnvDoctorReport>::None);
+    let is_running_doctor = RwSignal::new(false);
+    let toast_notice = RwSignal::new(Option::<ToastNotice>::None);
+    let toast_timer: StoredValue<Option<TimeoutHandle>, LocalStorage> = StoredValue::new_local(None);
     let install_job = RwSignal::new(create_idle_install_job());
+
+    let show_toast = Callback::new(move |(kind, text): (ToastKind, String)| {
+        toast_notice.set(Some(ToastNotice { kind, text }));
+        let handle = schedule_timeout(3800, move || {
+            let _ = toast_notice.try_set(None);
+        });
+        let _ = toast_timer.try_update_value(|slot| *slot = handle);
+    });
 
     let search_input_ref = NodeRef::<leptos::html::Input>::new();
     let worker: StoredValue<WorkerState, LocalStorage> = StoredValue::new_local(WorkerState {
@@ -180,6 +212,12 @@ pub fn App() -> impl IntoView {
     });
     Effect::new(move |_| {
         save_json(KEY_HISTORY, &download_history.get());
+    });
+    Effect::new(move |_| {
+        storage_set(
+            KEY_HIDE_UNSUPPORTED_OS,
+            if hide_unsupported_os.get() { "true" } else { "false" },
+        );
     });
 
     let append_history = move |entries: Vec<DownloadHistoryEntry>| {
@@ -272,8 +310,8 @@ pub fn App() -> impl IntoView {
             is_checking_updates.set(true);
             let all_ids = all_ids.clone();
             spawn_local(async move {
-                if let Ok(payload) = check_available_updates(&all_ids).await {
-                    if payload.ok {
+                match check_available_updates(&all_ids).await {
+                    Ok(payload) if payload.ok => {
                         let valid_set: HashSet<&str> = IT_TOOLS.iter().map(|t| t.id).collect();
                         let clean: HashMap<String, ToolUpdateInfo> = payload
                             .updates
@@ -285,6 +323,17 @@ pub fn App() -> impl IntoView {
                             .collect();
                         available_updates.set(clean);
                         has_checked_updates.set(true);
+                        update_check_error.set(None);
+                    }
+                    Ok(payload) => {
+                        update_check_error.set(payload.error.or_else(|| {
+                            Some("ไม่สามารถตรวจสอบอัปเดตได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง".to_string())
+                        }));
+                    }
+                    Err(_) => {
+                        update_check_error.set(Some(
+                            "ไม่สามารถเชื่อมต่อบริการตรวจสอบอัปเดตได้ กรุณาลองใหม่อีกครั้ง".to_string(),
+                        ));
                     }
                 }
                 worker.try_update_value(|ws| ws.is_checking_updates = false);
@@ -293,7 +342,34 @@ pub fn App() -> impl IntoView {
         })
     };
 
-    // Launch & focus auto-scan (30s cooldown)
+    let trigger_env_doctor: Callback<()> = Callback::new(move |_: ()| {
+        if !is_native {
+            return;
+        }
+        let already = worker.with_value(|ws| ws.is_running_doctor);
+        if already {
+            return;
+        }
+        worker.update_value(|ws| ws.is_running_doctor = true);
+        is_running_doctor.set(true);
+        spawn_local(async move {
+            match run_env_doctor().await {
+                Ok(report) => {
+                    doctor_report.set(Some(report));
+                }
+                Err(_) => {
+                    show_toast.run((
+                        ToastKind::Warn,
+                        "ไม่สามารถตรวจสุขภาพเครื่องได้ในขณะนี้".to_string(),
+                    ));
+                }
+            }
+            worker.try_update_value(|ws| ws.is_running_doctor = false);
+            is_running_doctor.set(false);
+        });
+    });
+
+    // Launch & focus auto-scan (120s cooldown)
     if is_native {
         trigger_native_scan.run(());
         trigger_update_check.run(());
@@ -474,9 +550,21 @@ pub fn App() -> impl IntoView {
 
             let cancelled_all = worker.try_with_value(|ws| ws.cancel_all_requested).unwrap_or(false);
             let final_iso = now_iso_string();
+            let mut toast_summary: Option<(ToastKind, String)> = None;
             install_job.update(|prev| {
                 *prev = finalize_install_job_session(prev, &final_iso, cancelled_all);
+                if let Some(ref msg) = prev.status_message {
+                    let kind = if prev.failed.is_empty() && !prev.cancelled {
+                        ToastKind::Success
+                    } else {
+                        ToastKind::Warn
+                    };
+                    toast_summary = Some((kind, msg.clone()));
+                }
             });
+            if let Some(t) = toast_summary {
+                show_toast.run(t);
+            }
             worker.try_update_value(|ws| {
                 ws.active_tool_id = None;
                 ws.is_worker_running = false;
@@ -603,12 +691,21 @@ pub fn App() -> impl IntoView {
     // Derived state memos
     let category_counts = Memo::new(move |_| get_category_counts(IT_TOOLS, &favorites.get()));
     let filtered_tools = Memo::new(move |_| {
-        filter_tools(
+        let inst = installed_ids.get();
+        let upds: Vec<String> = available_updates.with(|m| m.keys().cloned().collect());
+        filter_tools_extended(
             IT_TOOLS,
-            active_category.get(),
-            &search_query.get(),
-            &favorites.get(),
-            complexity_filter.get(),
+            &CatalogFilterOptions {
+                category: active_category.get(),
+                query: &search_query.get(),
+                favorites: &favorites.get(),
+                complexity: complexity_filter.get(),
+                status_filter: status_filter.get(),
+                installed_ids: &inst,
+                updatable_ids: &upds,
+                hide_unsupported_os: hide_unsupported_os.get(),
+                selected_os: selected_os.get(),
+            },
         )
     });
     let available_update_ids_opt = Signal::derive(move || {
@@ -1006,6 +1103,7 @@ pub fn App() -> impl IntoView {
         active_view.set(ActiveView::Catalog);
         active_category.set(ToolCategoryId::All);
         complexity_filter.set(None);
+        status_filter.set(InstallStatusFilter::All);
         selected_tool_id.set(None);
         search_query.set(String::new());
     });
@@ -1036,7 +1134,16 @@ pub fn App() -> impl IntoView {
     });
 
     let handle_toggle_queue = Callback::new(move |tid: String| {
+        let was_in = queue_ids.with_untracked(|list| list.iter().any(|x| x == &tid));
         queue_ids.update(|list| *list = toggle_id_in_list(list, &tid));
+        if let Some(tool) = find_tool(&tid) {
+            let msg = if was_in {
+                format!("นำ {} ออกจากคิวสคริปต์แล้ว", tool.name)
+            } else {
+                format!("เพิ่ม {} เข้าคิวสคริปต์แล้ว", tool.name)
+            };
+            show_toast.run((ToastKind::Info, msg));
+        }
     });
 
     let handle_remove_from_queue = Callback::new(move |tid: String| {
@@ -1046,14 +1153,45 @@ pub fn App() -> impl IntoView {
     let handle_apply_starter_pack_open = Callback::new(move |pack_id: &'static str| {
         if let Some(pack) = STARTER_PACKS.iter().find(|p| p.id == pack_id) {
             queue_ids.set(pack.tool_ids.iter().map(|s| s.to_string()).collect());
+            show_toast.run((
+                ToastKind::Success,
+                format!("โหลดชุด \"{}\" ({} โปรแกรม) เข้าคิวแล้ว", pack.name, pack.tool_ids.len()),
+            ));
             handle_open_script_builder.run(());
         }
     });
 
-    let handle_apply_starter_pack_only = Callback::new(move |pack_id: &'static str| {
+    let handle_apply_starter_pack_only = Callback::new(move |(pack_id, append): (&'static str, bool)| {
         if let Some(pack) = STARTER_PACKS.iter().find(|p| p.id == pack_id) {
-            queue_ids.set(pack.tool_ids.iter().map(|s| s.to_string()).collect());
+            let incoming: Vec<String> = pack.tool_ids.iter().map(|s| s.to_string()).collect();
+            if append {
+                queue_ids.update(|q| *q = merge_queue_ids(q, &incoming));
+            } else {
+                queue_ids.set(incoming);
+            }
+            show_toast.run((
+                ToastKind::Success,
+                format!(
+                    "{} \"{}\" แล้ว",
+                    if append { "เพิ่มชุด" } else { "โหลดชุด" },
+                    pack.name
+                ),
+            ));
         }
+    });
+
+    let handle_import_custom_pack = Callback::new(move |(ids, append, name): (Vec<String>, bool, Option<String>)| {
+        let count = ids.len();
+        if append {
+            queue_ids.update(|q| *q = merge_queue_ids(q, &ids));
+        } else {
+            queue_ids.set(ids);
+        }
+        let label = name.unwrap_or_else(|| "Custom Pack".to_string());
+        show_toast.run((
+            ToastKind::Success,
+            format!("นำเข้าโปรไฟล์ \"{label}\" ({count} โปรแกรม) เรียบร้อยแล้ว"),
+        ));
     });
 
     view! {
@@ -1208,12 +1346,6 @@ pub fn App() -> impl IntoView {
                                         if selected_tool_id.get_untracked().is_some() {
                                             selected_tool_id.set(None);
                                         }
-                                        if active_category.get_untracked() != ToolCategoryId::All {
-                                            active_category.set(ToolCategoryId::All);
-                                        }
-                                        if complexity_filter.get_untracked().is_some() {
-                                            complexity_filter.set(None);
-                                        }
                                     }
                                 }
                                 placeholder="ค้นหาโปรแกรม หรือคำสั่ง... (/)"
@@ -1297,10 +1429,12 @@ pub fn App() -> impl IntoView {
                                     available_updates=available_updates.into()
                                     is_checking_updates=is_checking_updates.into()
                                     has_checked_updates=has_checked_updates.into()
+                                    update_check_error=update_check_error.into()
                                     queue_ids=queue_ids.into()
                                     install_job=install_job.into()
                                     history=download_history.into()
                                     on_run_scan=handle_run_native_scan
+                                    on_dismiss_update_error=Callback::new(move |_| update_check_error.set(None))
                                     on_open_tool=handle_select_tool
                                     on_native_install_tools=Callback::new(move |ids: Vec<String>| {
                                         handle_request_native_install.run((ids, true));
@@ -1323,11 +1457,14 @@ pub fn App() -> impl IntoView {
                         } else {
                             view! {
                                 <CatalogView
+                                    active_category=active_category.into()
                                     category_label=current_category_label
                                     tools=filtered_tools
                                     selected_os=selected_os.into()
                                     search_query=search_query.into()
                                     complexity_filter=complexity_filter.into()
+                                    status_filter=status_filter.into()
+                                    hide_unsupported_os=hide_unsupported_os.into()
                                     favorites=favorites.into()
                                     installed_ids=installed_ids.into()
                                     installed_versions=installed_versions.into()
@@ -1335,6 +1472,9 @@ pub fn App() -> impl IntoView {
                                     queue_ids=queue_ids.into()
                                     on_select_tool=handle_select_tool
                                     on_select_complexity=Callback::new(move |v| complexity_filter.set(v))
+                                    on_select_status=Callback::new(move |v| status_filter.set(v))
+                                    on_toggle_hide_unsupported_os=Callback::new(move |_| hide_unsupported_os.update(|v| *v = !*v))
+                                    on_search_all_categories=Callback::new(move |_| active_category.set(ToolCategoryId::All))
                                     on_toggle_favorite=handle_toggle_favorite
                                     on_toggle_queue=handle_toggle_queue
                                     on_apply_starter_pack=handle_apply_starter_pack_open
@@ -1362,6 +1502,13 @@ pub fn App() -> impl IntoView {
                 on_remove_from_queue=handle_remove_from_queue
                 on_clear_queue=Callback::new(move |_| queue_ids.set(Vec::new()))
                 on_apply_starter_pack=handle_apply_starter_pack_only
+                on_import_pack=handle_import_custom_pack
+                on_export_pack_notice=Callback::new(move |count: usize| {
+                    show_toast.run((
+                        ToastKind::Success,
+                        format!("ส่งออกโปรไฟล์ mit-lab-pack.mitpack.json ({count} โปรแกรม) แล้ว"),
+                    ));
+                })
                 on_native_install_batch=Callback::new(move |ids: Vec<String>| {
                     let open_dl = ids.len() > 1;
                     handle_request_native_install.run((ids, open_dl));
@@ -1380,6 +1527,9 @@ pub fn App() -> impl IntoView {
                 last_scanned_at=last_scanned_at.into()
                 is_auto_scanning=is_auto_scanning.into()
                 is_native_bridge=is_native
+                doctor_report=doctor_report.into()
+                is_running_doctor=is_running_doctor.into()
+                on_run_doctor=trigger_env_doctor
                 on_close=Callback::new(move |_| is_system_check_open.set(false))
                 on_select_os=handle_request_select_os
                 on_switch_to_host=handle_switch_to_host
@@ -1441,6 +1591,42 @@ pub fn App() -> impl IntoView {
                 is_open=is_compliance_modal_open.into()
                 on_close=Callback::new(move |_| is_compliance_modal_open.set(false))
             />
+
+            {move || toast_notice.get().map(|notice| {
+                let (cls, icon) = match notice.kind {
+                    ToastKind::Success => (
+                        "bg-emerald-950/95 text-emerald-100 border-emerald-700/80",
+                        "check-circle",
+                    ),
+                    ToastKind::Warn => (
+                        "bg-amber-950/95 text-amber-100 border-amber-700/80",
+                        "alert-triangle",
+                    ),
+                    ToastKind::Info => (
+                        "bg-slate-900/95 text-slate-100 border-slate-700/80",
+                        "info",
+                    ),
+                };
+                view! {
+                    <div
+                        role="status"
+                        aria-live="polite"
+                        data-testid="app-toast-notice"
+                        class=format!("fixed bottom-5 right-5 z-[80] max-w-sm px-4 py-3 rounded-xl border shadow-xl backdrop-blur-xs flex items-center gap-2.5 text-xs font-medium {cls}")
+                    >
+                        <UiIcon name=icon class="w-4 h-4 shrink-0" />
+                        <span class="leading-snug">{notice.text}</span>
+                        <button
+                            type="button"
+                            on:click=move |_| toast_notice.set(None)
+                            aria-label="ปิดการแจ้งเตือน"
+                            class="p-1 -mr-1 rounded opacity-75 hover:opacity-100 cursor-pointer shrink-0"
+                        >
+                            <UiIcon name="x" class="w-3.5 h-3.5" />
+                        </button>
+                    </div>
+                }
+            })}
         </div>
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "multi-it-tool"
-version = "1.11.2"
+version = "1.12.1"
 description = "Multi IT Tool (MIT) — ศูนย์รวมเครื่องมือ คู่มือติดตั้ง และระบบติดตั้งอัตโนมัติสำหรับนักศึกษาสายไอที"
 authors = ["Multi IT Tool"]
 edition = "2021"
@@ -22,6 +22,13 @@ regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 url = "2"
 open = "5"
+
+[profile.dev]
+# Trim heavy Windows SDK / Tauri debug symbols while preserving line-level backtraces
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
 
 [profile.release]
 opt-level = 3

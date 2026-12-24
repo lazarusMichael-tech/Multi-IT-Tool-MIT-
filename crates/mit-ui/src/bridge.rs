@@ -2,8 +2,8 @@ use js_sys::{Function, Promise, Reflect};
 use mit_core::compliance::is_safe_external_https_url;
 use mit_core::install_progress::{detect_host_os, HostOSDetectInput};
 use mit_core::types::{
-    CancelInstallResult, DetectedHostOS, NativeInstallBatchResult, NativeInstallProgressEvent,
-    PlatformOS, SystemCheckPayload, UpdateCheckPayload,
+    CancelInstallResult, DetectedHostOS, EnvDoctorReport, NativeInstallBatchResult,
+    NativeInstallProgressEvent, PlatformOS, SystemCheckPayload, UpdateCheckPayload,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -55,6 +55,7 @@ pub fn detect_browser_host_os() -> DetectedHostOS {
         native_platform: if is_tauri_runtime() {
             match platform.as_deref() {
                 Some(p) if p.to_ascii_lowercase().contains("mac") => Some(PlatformOS::Macos),
+                Some(p) if p.to_ascii_lowercase().contains("linux") => None,
                 _ => Some(PlatformOS::Windows),
             }
         } else {
@@ -127,6 +128,10 @@ struct OpenUrlArgs<'a> {
 
 pub async fn scan_installed_tools(tool_ids: &[String]) -> Result<SystemCheckPayload, String> {
     tauri_invoke("mit_scan_installed_tools", &ScanArgs { tool_ids }).await
+}
+
+pub async fn run_env_doctor() -> Result<EnvDoctorReport, String> {
+    tauri_invoke("mit_run_env_doctor", &EmptyArgs {}).await
 }
 
 pub async fn check_available_updates(tool_ids: &[String]) -> Result<UpdateCheckPayload, String> {
@@ -388,6 +393,27 @@ pub fn schedule_timeout(ms: i32, mut callback: impl FnMut() + 'static) -> Option
         .set_timeout_with_callback_and_timeout_and_arguments_0(cb.as_ref().unchecked_ref(), ms)
         .ok()?;
     Some(TimeoutHandle { id, _cb: cb })
+}
+
+pub struct IntervalHandle {
+    id: i32,
+    _cb: Closure<dyn FnMut()>,
+}
+
+impl Drop for IntervalHandle {
+    fn drop(&mut self) {
+        win().clear_interval_with_handle(self.id);
+    }
+}
+
+pub fn schedule_interval(ms: i32, mut callback: impl FnMut() + 'static) -> Option<IntervalHandle> {
+    let cb = Closure::<dyn FnMut()>::new(move || {
+        callback();
+    });
+    let id = win()
+        .set_interval_with_callback_and_timeout_and_arguments_0(cb.as_ref().unchecked_ref(), ms)
+        .ok()?;
+    Some(IntervalHandle { id, _cb: cb })
 }
 
 pub async fn sleep_ms(ms: i32) {

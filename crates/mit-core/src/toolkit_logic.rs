@@ -1,8 +1,185 @@
 use std::collections::{HashMap, HashSet};
+use crate::compliance::is_valid_tool_id;
 use crate::types::{
-    CommandGroup, GeneratedScript, ITTool, InstallComplexity, PlatformDownload, PlatformOS,
-    ToolCategoryId, ToolCommand,
+    CommandGroup, CustomPackFile, GeneratedScript, ITTool, InstallComplexity, InstallStatusFilter,
+    ParsedCustomPack, PlatformDownload, PlatformOS, ToolCategoryId, ToolCommand,
 };
+
+fn matches_search_aliases(tool: &ITTool, q: &str) -> bool {
+    const ALIAS_RULES: &[(&[&str], &[ToolCategoryId], &[&str])] = &[
+        (
+            &["ฐานข้อมูล", "ดาต้าเบส", "db", "sql", "database"],
+            &[ToolCategoryId::DatabaseDevops],
+            &["postgresql", "mysql-server", "mysql-workbench", "mariadb", "mongodb", "redis", "sqlite-browser", "dbeaver", "pgadmin"],
+        ),
+        (
+            &["เขียนเว็บ", "ทำเว็บ", "frontend", "backend", "fullstack", "web"],
+            &[ToolCategoryId::WebRuntime],
+            &["vscode", "nodejs", "bun", "php", "xampp", "laragon", "laravel-herd", "postman", "bruno", "docker"],
+        ),
+        (
+            &["จำลองเครื่อง", "จำลอง", "vm", "virtual", "ลินุกซ์", "linux"],
+            &[ToolCategoryId::VirtualizationLinux],
+            &["virtualbox", "vmware-workstation-pro", "wsl-ubuntu", "multipass", "kali-linux", "ubuntu-desktop", "linux-mint", "fedora", "arch-linux"],
+        ),
+        (
+            &["แฮก", "ไซเบอร์", "เครือข่าย", "เน็ตเวิร์ก", "ctf", "pentest", "cyber", "security", "network"],
+            &[ToolCategoryId::NetworkSecurity],
+            &["wireshark", "nmap", "burpsuite", "kali-linux", "cisco-packet-tracer", "termius", "putty", "filezilla"],
+        ),
+        (
+            &["ai", "เอไอ", "ข้อมูล", "สถิติ", "ml", "machine learning", "llm", "data"],
+            &[ToolCategoryId::DataAi],
+            &["python", "anaconda", "miniconda", "jupyter", "ollama", "r-lang", "rstudio", "cursor"],
+        ),
+        (
+            &["ออกแบบ", "ดีไซน์", "3d", "จดโน้ต", "โน้ต", "แผนภาพ", "diagram", "flowchart", "ux", "ui"],
+            &[ToolCategoryId::DesignDocs],
+            &["figma", "blender", "obsidian", "notion", "drawio"],
+        ),
+        (
+            &["แฟลช", "บูต", "ลงวินโดวส์", "usb", "iso", "boot", "os"],
+            &[ToolCategoryId::OsBoot],
+            &["rufus", "balena-etcher", "windows-11", "windows-10", "windows-server-2022", "windows-server-2025", "ubuntu-desktop", "linux-mint", "fedora", "arch-linux"],
+        ),
+        (
+            &["เทอร์มินัล", "terminal", "shell", "ssh"],
+            &[],
+            &["windows-terminal", "iterm2", "termius", "putty", "wsl-ubuntu", "git"],
+        ),
+        (
+            &["c#", "csharp", "dotnet", ".net"],
+            &[],
+            &["dotnet-sdk", "visual-studio", "rider"],
+        ),
+        (
+            &["c++", "cpp", "gcc", "mingw", "iot", "ไมโครคอนโทรลเลอร์"],
+            &[],
+            &["cpp-gcc", "arduino-ide", "vscode"],
+        ),
+        (
+            &["มือถือ", "mobile", "แอนดรอยด์", "android", "ios"],
+            &[],
+            &["flutter", "android-studio", "java"],
+        ),
+        (
+            &["api", "rest", "http"],
+            &[],
+            &["postman", "bruno"],
+        ),
+    ];
+
+    for (keywords, cats, ids) in ALIAS_RULES {
+        if keywords
+            .iter()
+            .any(|kw| q.contains(kw) || (q.len() >= 2 && kw.contains(q)))
+            && (cats.contains(&tool.category) || ids.contains(&tool.id))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn tool_matches_query(tool: &ITTool, normalized_query: &str) -> bool {
+    if normalized_query.is_empty() {
+        return true;
+    }
+
+    let q = normalized_query;
+    if tool.id.contains(q)
+        || tool.name.to_lowercase().contains(q)
+        || tool.developer.to_lowercase().contains(q)
+        || tool.category_label.to_lowercase().contains(q)
+        || tool.short_desc.to_lowercase().contains(q)
+        || tool.overview.to_lowercase().contains(q)
+        || tool.downloads.windows.cli_command.to_lowercase().contains(q)
+        || tool.downloads.macos.cli_command.to_lowercase().contains(q)
+        || matches_search_aliases(tool, q)
+    {
+        return true;
+    }
+
+    if tool.detailed_install.windows.steps.iter().any(|s| {
+        s.title.to_lowercase().contains(q) || s.detail.to_lowercase().contains(q)
+    }) || tool.detailed_install.macos.steps.iter().any(|s| {
+        s.title.to_lowercase().contains(q) || s.detail.to_lowercase().contains(q)
+    }) {
+        return true;
+    }
+
+    tool.commands.iter().any(|cmd| {
+        cmd.label.to_lowercase().contains(q)
+            || cmd.description.to_lowercase().contains(q)
+            || cmd.command.windows.to_lowercase().contains(q)
+            || cmd.command.macos.to_lowercase().contains(q)
+    })
+}
+
+pub struct CatalogFilterOptions<'a> {
+    pub category: ToolCategoryId,
+    pub query: &'a str,
+    pub favorites: &'a [String],
+    pub complexity: Option<InstallComplexity>,
+    pub status_filter: InstallStatusFilter,
+    pub installed_ids: &'a [String],
+    pub updatable_ids: &'a [String],
+    pub hide_unsupported_os: bool,
+    pub selected_os: PlatformOS,
+}
+
+pub fn filter_tools_extended(
+    tools: &'static [ITTool],
+    opts: &CatalogFilterOptions<'_>,
+) -> Vec<&'static ITTool> {
+    let normalized_query = opts.query.trim().to_lowercase();
+    let installed_set: HashSet<&str> = opts.installed_ids.iter().map(String::as_str).collect();
+    let updatable_set: HashSet<&str> = opts.updatable_ids.iter().map(String::as_str).collect();
+
+    tools
+        .iter()
+        .filter(|tool| {
+            if opts.category == ToolCategoryId::Favorites {
+                if !opts.favorites.iter().any(|f| f == tool.id) {
+                    return false;
+                }
+            } else if opts.category != ToolCategoryId::All && tool.category != opts.category {
+                return false;
+            }
+
+            if let Some(c) = opts.complexity {
+                if tool.install_complexity != c {
+                    return false;
+                }
+            }
+
+            if opts.hide_unsupported_os && !is_tool_supported_on_os(tool, opts.selected_os) {
+                return false;
+            }
+
+            match opts.status_filter {
+                InstallStatusFilter::All => {}
+                InstallStatusFilter::Installed => {
+                    if !installed_set.contains(tool.id) {
+                        return false;
+                    }
+                }
+                InstallStatusFilter::NotInstalled => {
+                    if installed_set.contains(tool.id) {
+                        return false;
+                    }
+                }
+                InstallStatusFilter::HasUpdate => {
+                    if !installed_set.contains(tool.id) || !updatable_set.contains(tool.id) {
+                        return false;
+                    }
+                }
+            }
+
+            tool_matches_query(tool, &normalized_query)
+        })
+        .collect()
+}
 
 pub fn filter_tools(
     tools: &'static [ITTool],
@@ -11,57 +188,20 @@ pub fn filter_tools(
     favorites: &[String],
     complexity: Option<InstallComplexity>,
 ) -> Vec<&'static ITTool> {
-    let normalized_query = query.trim().to_lowercase();
-
-    tools
-        .iter()
-        .filter(|tool| {
-            if category == ToolCategoryId::Favorites {
-                if !favorites.iter().any(|f| f == tool.id) {
-                    return false;
-                }
-            } else if category != ToolCategoryId::All && tool.category != category {
-                return false;
-            }
-
-            if let Some(c) = complexity {
-                if tool.install_complexity != c {
-                    return false;
-                }
-            }
-
-            if normalized_query.is_empty() {
-                return true;
-            }
-
-            let q = normalized_query.as_str();
-            if tool.name.to_lowercase().contains(q)
-                || tool.developer.to_lowercase().contains(q)
-                || tool.category_label.to_lowercase().contains(q)
-                || tool.short_desc.to_lowercase().contains(q)
-                || tool.overview.to_lowercase().contains(q)
-                || tool.downloads.windows.cli_command.to_lowercase().contains(q)
-                || tool.downloads.macos.cli_command.to_lowercase().contains(q)
-            {
-                return true;
-            }
-
-            if tool.detailed_install.windows.steps.iter().any(|s| {
-                s.title.to_lowercase().contains(q) || s.detail.to_lowercase().contains(q)
-            }) || tool.detailed_install.macos.steps.iter().any(|s| {
-                s.title.to_lowercase().contains(q) || s.detail.to_lowercase().contains(q)
-            }) {
-                return true;
-            }
-
-            tool.commands.iter().any(|cmd| {
-                cmd.label.to_lowercase().contains(q)
-                    || cmd.description.to_lowercase().contains(q)
-                    || cmd.command.windows.to_lowercase().contains(q)
-                    || cmd.command.macos.to_lowercase().contains(q)
-            })
-        })
-        .collect()
+    filter_tools_extended(
+        tools,
+        &CatalogFilterOptions {
+            category,
+            query,
+            favorites,
+            complexity,
+            status_filter: InstallStatusFilter::All,
+            installed_ids: &[],
+            updatable_ids: &[],
+            hide_unsupported_os: false,
+            selected_os: PlatformOS::Windows,
+        },
+    )
 }
 
 pub fn get_category_counts(
@@ -314,5 +454,129 @@ pub fn toggle_id_in_list(list: &[String], id: &str) -> Vec<String> {
         let mut next = list.to_vec();
         next.push(id.to_string());
         next
+    }
+}
+
+/// Appends unique tool IDs to an existing queue while preserving order.
+pub fn merge_queue_ids(existing: &[String], incoming: &[String]) -> Vec<String> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut out = Vec::with_capacity(existing.len() + incoming.len());
+    for id in existing.iter().chain(incoming.iter()) {
+        if seen.insert(id.as_str()) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// Serializes a shareable Custom Starter Pack (`.mitpack.json`) containing only valid catalog IDs.
+pub fn export_custom_pack_json(
+    name: &str,
+    tool_ids: &[String],
+    valid_tool_ids: &[&str],
+    os: PlatformOS,
+    exported_at_iso: &str,
+) -> String {
+    let valid_set: HashSet<&str> = valid_tool_ids.iter().copied().collect();
+    let mut seen = HashSet::new();
+    let clean_ids: Vec<String> = tool_ids
+        .iter()
+        .map(|id| id.trim())
+        .filter(|id| is_valid_tool_id(id) && valid_set.contains(id) && seen.insert(*id))
+        .map(str::to_string)
+        .collect();
+
+    let clean_name = name.trim();
+    let pack = CustomPackFile {
+        mit_pack: 1,
+        name: if clean_name.is_empty() {
+            "MIT Custom Pack".to_string()
+        } else {
+            clean_name.chars().take(80).collect()
+        },
+        description: Some("ชุดโปรแกรมส่งออกจาก Multi IT Tool (MIT)".to_string()),
+        os: Some(os),
+        tool_ids: clean_ids,
+        exported_at: Some(exported_at_iso.to_string()),
+    };
+
+    serde_json::to_string_pretty(&pack).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Strictly parses and allowlist-validates an imported `.mitpack.json` file.
+/// Never accepts arbitrary commands, URLs, or unknown tool IDs.
+pub fn parse_custom_pack_json(raw_input: &str, valid_tool_ids: &[&str]) -> ParsedCustomPack {
+    let trimmed = raw_input.trim();
+    if trimmed.is_empty() {
+        return ParsedCustomPack {
+            ok: false,
+            name: None,
+            tool_ids: Vec::new(),
+            ignored_ids: Vec::new(),
+            error: Some("ไฟล์โปรไฟล์ว่างเปล่า กรุณาเลือกไฟล์ .mitpack.json ที่ถูกต้อง".to_string()),
+        };
+    }
+
+    let valid_set: HashSet<&str> = valid_tool_ids.iter().copied().collect();
+    let Ok(pack) = serde_json::from_str::<CustomPackFile>(trimmed) else {
+        return ParsedCustomPack {
+            ok: false,
+            name: None,
+            tool_ids: Vec::new(),
+            ignored_ids: Vec::new(),
+            error: Some("รูปแบบไฟล์ไม่ถูกต้อง กรุณาเลือกไฟล์ .mitpack.json ที่ส่งออกจาก Multi IT Tool".to_string()),
+        };
+    };
+
+    if pack.mit_pack != 1 || pack.tool_ids.is_empty() {
+        return ParsedCustomPack {
+            ok: false,
+            name: None,
+            tool_ids: Vec::new(),
+            ignored_ids: Vec::new(),
+            error: Some("ไม่พบรายการโปรแกรมในไฟล์โปรไฟล์ (.mitpack.json)".to_string()),
+        };
+    }
+
+    let mut seen = HashSet::new();
+    let mut accepted = Vec::new();
+    let mut ignored = Vec::new();
+    for raw_id in pack.tool_ids {
+        let id = raw_id.trim();
+        if id.is_empty() {
+            continue;
+        }
+        if !is_valid_tool_id(id) || !valid_set.contains(id) {
+            ignored.push(id.chars().take(48).collect());
+            continue;
+        }
+        if seen.insert(id.to_string()) {
+            accepted.push(id.to_string());
+        }
+    }
+
+    if accepted.is_empty() {
+        return ParsedCustomPack {
+            ok: false,
+            name: None,
+            tool_ids: Vec::new(),
+            ignored_ids: ignored,
+            error: Some("ไม่พบรหัสโปรแกรมที่รองรับในคลัง MIT ภายในไฟล์นี้".to_string()),
+        };
+    }
+
+    let clean_name = pack.name.trim();
+    let name = if clean_name.is_empty() {
+        None
+    } else {
+        Some(clean_name.chars().take(80).collect())
+    };
+
+    ParsedCustomPack {
+        ok: true,
+        name,
+        tool_ids: accepted,
+        ignored_ids: ignored,
+        error: None,
     }
 }

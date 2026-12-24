@@ -5,8 +5,9 @@ use std::time::Duration;
 use chrono::Utc;
 
 use crate::installer::{
-    build_installer_command, compute_error_progress, execute_streaming_command, get_install_spec,
-    is_brew_not_installed, is_known_install_spec, is_manual_download_tool, is_safe_winget_id,
+    build_installer_command, compute_error_progress, describe_installer_exit_code,
+    execute_streaming_command, get_install_spec, is_brew_not_installed, is_known_install_spec,
+    is_manual_download_tool, is_reboot_required_exit_code, is_safe_winget_id,
     is_winget_not_tracked, match_winget_id_to_tool, strip_terminal_sequences,
     terminate_process_tree, InstallFailure, InstallerState, NativeInstallBatchResult,
     NativeInstallProgressEvent, PlatformInstallSpec, RunningJobGuard,
@@ -1282,8 +1283,13 @@ where
     );
 
     match run_result.exit_status {
-        Ok(status) if status.success() => {
-            let mut done_msg = "ถอนการติดตั้งเรียบร้อยแล้ว".to_string();
+        Ok(status) if status.success() || is_reboot_required_exit_code(bin, status.code()) => {
+            let needs_reboot = is_reboot_required_exit_code(bin, status.code());
+            let mut done_msg = if needs_reboot {
+                "ถอนการติดตั้งเรียบร้อยแล้ว (แนะนำรีสตาร์ทเครื่อง)".to_string()
+            } else {
+                "ถอนการติดตั้งเรียบร้อยแล้ว".to_string()
+            };
 
             if deep_clean && !state.is_cancelled.load(Ordering::SeqCst) {
                 current_progress = current_progress.max(84);
@@ -1378,11 +1384,10 @@ where
             } else if is_brew_not_installed(bin, &run_result.captured_lines) {
                 "โปรแกรมนี้ไม่ได้ติดตั้งผ่าน Homebrew กรุณาลบผ่านโฟลเดอร์ Applications ของ macOS โดยระบบจะไม่ล้างไฟล์ตกค้างเพื่อความปลอดภัย".to_string()
             } else {
-                let code_label = status
-                    .code()
-                    .map(|c| c.to_string())
-                    .unwrap_or_else(|| "unknown".to_string());
-                format!("การถอนการติดตั้งสิ้นสุดด้วยรหัสสถานะ {code_label} (ไม่ได้ล้างไฟล์ตกค้างเพื่อความปลอดภัย)")
+                format!(
+                    "{} (ไม่ได้ล้างไฟล์ตกค้างเพื่อความปลอดภัย)",
+                    describe_installer_exit_code(bin, status.code(), "ถอนการติดตั้ง")
+                )
             };
             on_progress(NativeInstallProgressEvent {
                 job_id,

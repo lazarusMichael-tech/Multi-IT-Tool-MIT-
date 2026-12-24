@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use leptos::prelude::*;
 use mit_core::catalog_data::{complexity_meta, STARTER_PACKS};
 use mit_core::toolkit_logic::get_platform_download;
-use mit_core::types::{ITTool, InstallComplexity, PlatformOS, ToolUpdateInfo};
+use mit_core::types::{
+    ITTool, InstallComplexity, InstallStatusFilter, PlatformOS, ToolCategoryId, ToolUpdateInfo,
+};
 use crate::icons::{EmblemSize, PlatformIcon, ToolEmblem, UiIcon};
 
 const COMPLEXITY_FILTERS: &[(Option<InstallComplexity>, &str)] = &[
@@ -12,13 +14,23 @@ const COMPLEXITY_FILTERS: &[(Option<InstallComplexity>, &str)] = &[
     (Some(InstallComplexity::Complex), "ติดตั้งซับซ้อน (มีคู่มือละเอียด)"),
 ];
 
+const STATUS_FILTERS: &[(InstallStatusFilter, &str)] = &[
+    (InstallStatusFilter::All, "ทุกสถานะ"),
+    (InstallStatusFilter::NotInstalled, "ยังไม่ติดตั้ง"),
+    (InstallStatusFilter::Installed, "ติดตั้งแล้ว"),
+    (InstallStatusFilter::HasUpdate, "มีอัปเดต"),
+];
+
 #[component]
 pub fn CatalogView(
+    active_category: Signal<ToolCategoryId>,
     category_label: Signal<&'static str>,
     tools: Memo<Vec<&'static ITTool>>,
     selected_os: Signal<PlatformOS>,
     search_query: Signal<String>,
     complexity_filter: Signal<Option<InstallComplexity>>,
+    status_filter: Signal<InstallStatusFilter>,
+    hide_unsupported_os: Signal<bool>,
     favorites: Signal<Vec<String>>,
     installed_ids: Signal<Vec<String>>,
     installed_versions: Signal<HashMap<String, String>>,
@@ -26,16 +38,21 @@ pub fn CatalogView(
     queue_ids: Signal<Vec<String>>,
     on_select_tool: Callback<String>,
     on_select_complexity: Callback<Option<InstallComplexity>>,
+    on_select_status: Callback<InstallStatusFilter>,
+    on_toggle_hide_unsupported_os: Callback<()>,
+    on_search_all_categories: Callback<()>,
     on_toggle_favorite: Callback<String>,
     on_toggle_queue: Callback<String>,
     on_apply_starter_pack: Callback<&'static str>,
     on_open_script_builder: Callback<()>,
     on_clear_search: Callback<()>,
 ) -> impl IntoView {
+    let show_all_packs = RwSignal::new(false);
     let show_starter_packs = move || {
         search_query.get().trim().is_empty()
-            && category_label.get() == "โปรแกรมทั้งหมด"
+            && active_category.get() == ToolCategoryId::All
             && complexity_filter.get().is_none()
+            && status_filter.get() == InstallStatusFilter::All
     };
 
     view! {
@@ -74,84 +91,174 @@ pub fn CatalogView(
                         <h2 id="starter-packs-heading" class="text-sm font-semibold text-slate-900 dark:text-slate-100">
                             "ชุดติดตั้งด่วนตามสายการเรียน (Starter Packs)"
                         </h2>
-                        <button
-                            type="button"
-                            on:click=move |_| on_open_script_builder.run(())
-                            class="inline-flex items-center px-2.5 py-1.5 -mr-2.5 rounded-lg text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 hover:underline transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
-                        >
-                            {format!("ดูทั้งหมด {} ชุด →", STARTER_PACKS.len())}
-                        </button>
+                        <div class="flex items-center gap-2">
+                            <button
+                                type="button"
+                                on:click=move |_| show_all_packs.update(|v| *v = !*v)
+                                class="inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
+                            >
+                                {move || if show_all_packs.get() {
+                                    "ย่อเหลือ 3 ชุด".to_string()
+                                } else {
+                                    format!("แสดงครบทั้ง {} ชุด", STARTER_PACKS.len())
+                                }}
+                            </button>
+                            <button
+                                type="button"
+                                on:click=move |_| on_open_script_builder.run(())
+                                class="inline-flex items-center px-2.5 py-1.5 -mr-2.5 rounded-lg text-xs font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 hover:underline transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600"
+                            >
+                                "ตัวสร้างสคริปต์ →"
+                            </button>
+                        </div>
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        {STARTER_PACKS.iter().take(3).map(|pack| {
-                            let pack_id = pack.id;
-                            view! {
-                                <button
-                                    type="button"
-                                    on:click=move |_| on_apply_starter_pack.run(pack_id)
-                                    class="group text-left p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 flex flex-col justify-between gap-3"
-                                >
-                                    <div class="space-y-1">
-                                        <div class="flex items-center justify-between gap-2">
-                                            <span class="text-sm font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
-                                                {pack.name}
-                                            </span>
-                                            <UiIcon name="terminal-square" class="w-4 h-4 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0 transition-colors" />
+                        {move || {
+                            let limit = if show_all_packs.get() { STARTER_PACKS.len() } else { 3 };
+                            STARTER_PACKS.iter().take(limit).map(|pack| {
+                                let pack_id = pack.id;
+                                view! {
+                                    <button
+                                        type="button"
+                                        on:click=move |_| on_apply_starter_pack.run(pack_id)
+                                        class="group text-left p-4 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-blue-600 flex flex-col justify-between gap-3"
+                                    >
+                                        <div class="space-y-1">
+                                            <div class="flex items-center justify-between gap-2">
+                                                <span class="text-sm font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                                                    {pack.name}
+                                                </span>
+                                                <UiIcon name="terminal-square" class="w-4 h-4 text-slate-400 group-hover:text-blue-600 dark:group-hover:text-blue-400 shrink-0 transition-colors" />
+                                            </div>
+                                            <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                                                {pack.subtitle}
+                                            </p>
                                         </div>
-                                        <p class="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                                            {pack.subtitle}
-                                        </p>
-                                    </div>
-                                    <div class="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-                                        <span class="font-mono tabular-nums">{format!("{} โปรแกรม", pack.tool_ids.len())}</span>
-                                        <span class="font-medium text-blue-600 dark:text-blue-400 flex items-center gap-1">
-                                            "เปิดสคริปต์ติดตั้ง"
-                                            <UiIcon name="arrow-right" class="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
-                                        </span>
-                                    </div>
-                                </button>
-                            }
-                        }).collect_view()}
+                                        <div class="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                                            <span class="font-mono tabular-nums">{format!("{} โปรแกรม", pack.tool_ids.len())}</span>
+                                            <span class="font-medium text-blue-600 dark:text-blue-400 flex items-center gap-1">
+                                                "เปิดสคริปต์ติดตั้ง"
+                                                <UiIcon name="arrow-right" class="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+                                            </span>
+                                        </div>
+                                    </button>
+                                }
+                            }).collect_view()
+                        }}
                     </div>
                 </section>
             </Show>
 
-            <div class="flex flex-wrap items-center justify-between gap-3">
-                <div
-                    role="group"
-                    aria-label="กรองตามระดับความซับซ้อนในการติดตั้ง"
-                    class="inline-flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/80 rounded-lg overflow-x-auto max-w-full"
-                >
-                    {COMPLEXITY_FILTERS.iter().map(|(val, label)| {
-                        let filter_val = *val;
-                        let text = *label;
-                        view! {
-                            <button
-                                type="button"
-                                on:click=move |_| on_select_complexity.run(filter_val)
-                                aria-pressed=move || (complexity_filter.get() == filter_val).to_string()
-                                class=move || {
-                                    let active = complexity_filter.get() == filter_val;
-                                    format!(
-                                        "px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer {}",
-                                        if active {
-                                            "bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-white"
-                                        } else {
-                                            "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
-                                        }
-                                    )
-                                }
-                            >
-                                {text}
-                            </button>
-                        }
-                    }).collect_view()}
+            <Show when=move || !search_query.get().trim().is_empty() && active_category.get() != ToolCategoryId::All>
+                <div class="px-4 py-2.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/35 border border-blue-200/80 dark:border-blue-900/70 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-900 dark:text-blue-200">
+                    <span>
+                        "กำลังค้นหาภายในหมวด "
+                        <strong>{move || category_label.get()}</strong>
+                    </span>
+                    <button
+                        type="button"
+                        on:click=move |_| on_search_all_categories.run(())
+                        class="font-semibold text-blue-700 dark:text-blue-300 hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                        "ค้นหาในโปรแกรมทั้งหมด →"
+                    </button>
+                </div>
+            </Show>
+
+            <div class="space-y-2.5">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div
+                        role="group"
+                        aria-label="กรองตามระดับความซับซ้อนในการติดตั้ง"
+                        class="inline-flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/80 rounded-lg overflow-x-auto max-w-full"
+                    >
+                        {COMPLEXITY_FILTERS.iter().map(|(val, label)| {
+                            let filter_val = *val;
+                            let text = *label;
+                            view! {
+                                <button
+                                    type="button"
+                                    on:click=move |_| on_select_complexity.run(filter_val)
+                                    aria-pressed=move || (complexity_filter.get() == filter_val).to_string()
+                                    class=move || {
+                                        let active = complexity_filter.get() == filter_val;
+                                        format!(
+                                            "px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer {}",
+                                            if active {
+                                                "bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-white"
+                                            } else {
+                                                "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                                            }
+                                        )
+                                    }
+                                >
+                                    {text}
+                                </button>
+                            }
+                        }).collect_view()}
+                    </div>
+
+                    <span class="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                        {move || format!("แสดง {} รายการ", tools.get().len())}
+                    </span>
                 </div>
 
-                <span class="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
-                    {move || format!("แสดง {} รายการ", tools.get().len())}
-                </span>
+                <div class="flex flex-wrap items-center justify-between gap-2.5">
+                    <div
+                        role="group"
+                        aria-label="กรองตามสถานะการติดตั้งในเครื่อง"
+                        class="inline-flex items-center gap-1 p-1 bg-slate-200/60 dark:bg-slate-800/80 rounded-lg overflow-x-auto max-w-full"
+                    >
+                        {STATUS_FILTERS.iter().map(|(val, label)| {
+                            let filter_val = *val;
+                            let text = *label;
+                            view! {
+                                <button
+                                    type="button"
+                                    on:click=move |_| on_select_status.run(filter_val)
+                                    aria-pressed=move || (status_filter.get() == filter_val).to_string()
+                                    class=move || {
+                                        let active = status_filter.get() == filter_val;
+                                        format!(
+                                            "px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer {}",
+                                            if active {
+                                                "bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-white"
+                                            } else {
+                                                "text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                                            }
+                                        )
+                                    }
+                                >
+                                    {text}
+                                </button>
+                            }
+                        }).collect_view()}
+                    </div>
+
+                    <button
+                        type="button"
+                        data-testid="toggle-hide-unsupported-os"
+                        on:click=move |_| on_toggle_hide_unsupported_os.run(())
+                        aria-pressed=move || hide_unsupported_os.get().to_string()
+                        class=move || format!(
+                            "inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap cursor-pointer {}",
+                            if hide_unsupported_os.get() {
+                                "bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/60 dark:text-blue-300 dark:border-blue-800"
+                            } else {
+                                "bg-white text-slate-600 border-slate-200 hover:bg-slate-50 dark:bg-[#111827] dark:text-slate-300 dark:border-slate-800 dark:hover:bg-slate-800"
+                            }
+                        )
+                    >
+                        <UiIcon name=if hide_unsupported_os.get() { "check-circle" } else { "circle" } class="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                            {move || format!(
+                                "แสดงเฉพาะที่รองรับ {}",
+                                if selected_os.get() == PlatformOS::Windows { "Windows" } else { "macOS" }
+                            )}
+                        </span>
+                    </button>
+                </div>
             </div>
 
             <Show

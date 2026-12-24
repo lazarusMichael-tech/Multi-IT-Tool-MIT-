@@ -4,9 +4,20 @@ members = ["crates/mit-core", "crates/mit-ui"]
 exclude = ["src-tauri"]
 
 [workspace.package]
-version = "1.11.2"
+version = "1.12.1"
 edition = "2021"
 authors = ["Multi IT Tool"]
+
+[profile.dev]
+# Keep file:line backtraces for mit-core tests without emitting multi-GB full PDB/DWARF blobs
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.dev.package.mit-ui]
+# mit-ui is a WASM-only UI crate; disable native debuginfo so clippy/host checks stay lean
+debug = 0
 
 [profile.release]
 opt-level = "z"
@@ -20,3 +31,4 @@ strip = false
 [profile.wasm-dev]
 inherits = "dev"
 opt-level = 1
+debug = 0

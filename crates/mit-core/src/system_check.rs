@@ -82,7 +82,12 @@ pub fn generate_system_check_script(tools: &[ITTool], os: PlatformOS) -> Generat
             let mut checks = Vec::new();
             if let Some(probe) = find_probe(tool.id) {
                 for cmd in probe.windows.commands {
-                    checks.push(format!("(Get-Command '{cmd}' -ErrorAction SilentlyContinue)"));
+                    if *cmd == "python" {
+                        // Exclude Windows Store App Execution Alias stub (`...\WindowsApps\python.exe`)
+                        checks.push("(Get-Command 'python' -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -and $_.Source -notlike '*\\WindowsApps\\*' } | Select-Object -First 1)".to_string());
+                    } else {
+                        checks.push(format!("(Get-Command '{cmd}' -ErrorAction SilentlyContinue)"));
+                    }
                 }
                 for p in probe.windows.paths {
                     checks.push(format!("(Test-Path \"{p}\")"));
@@ -159,8 +164,22 @@ pub fn generate_system_check_script(tools: &[ITTool], os: PlatformOS) -> Generat
     for tool in tools {
         let mut checks = Vec::new();
         if let Some(probe) = find_probe(tool.id) {
-            for cmd in probe.macos.commands {
-                checks.push(format!("command -v \"{cmd}\" >/dev/null 2>&1"));
+            match tool.id {
+                "java" => {
+                    checks.push("/usr/libexec/java_home >/dev/null 2>&1".to_string());
+                }
+                "cpp-gcc" => {
+                    checks.push("xcode-select -p >/dev/null 2>&1".to_string());
+                    checks.push("[ -x \"/opt/homebrew/bin/g++\" ] || [ -x \"/usr/local/bin/g++\" ]".to_string());
+                }
+                "miniconda" => {
+                    checks.push("[ -e \"$HOME/miniconda3/bin/conda\" ] || [ -e \"/opt/miniconda3/bin/conda\" ] || [ -d \"/opt/homebrew/Caskroom/miniconda\" ] || [ -d \"/usr/local/Caskroom/miniconda\" ]".to_string());
+                }
+                _ => {
+                    for cmd in probe.macos.commands {
+                        checks.push(format!("command -v \"{cmd}\" >/dev/null 2>&1"));
+                    }
+                }
             }
             for app in probe.macos.apps {
                 checks.push(format!(

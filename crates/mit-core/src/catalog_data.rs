@@ -1,4 +1,4 @@
-// Auto-generated from legacy TypeScript catalog data. Do not edit manually.
+// Authoritative Multi IT Tool (MIT) catalog data (71 tools, 6 starter packs, and detection probes).
 use crate::types::*;
 
 pub static CATEGORIES: &[CategoryMeta] = &[
@@ -1288,7 +1288,7 @@ pub static IT_TOOLS: &[ITTool] = &[
                 installer_label: "Windows Installer (.exe 64-bit)",
                 file_size: "26 MB",
                 package_manager: PackageManager::Winget,
-                cli_command: "winget install -e --id Python.Python.3.12",
+                cli_command: "winget install -e --id Python.Python.3.13",
                 requirements: "Windows 10 / 11 (64-bit)",
                 architecture_note: "สำคัญมาก: ต้องติ๊กช่อง \"Add python.exe to PATH\" ในหน้าแรกของตัวติดตั้ง",
             },
@@ -1297,7 +1297,7 @@ pub static IT_TOOLS: &[ITTool] = &[
                 installer_label: "macOS Universal2 Installer (.pkg)",
                 file_size: "44 MB",
                 package_manager: PackageManager::Brew,
-                cli_command: "brew install python@3.12",
+                cli_command: "brew install python",
                 requirements: "macOS 12 ขึ้นไป (Apple Silicon & Intel)",
                 architecture_note: "บน macOS ควรเรียกใช้ด้วยคำสั่ง python3 และ pip3 เสมอ",
             },
@@ -1308,9 +1308,9 @@ pub static IT_TOOLS: &[ITTool] = &[
                 prerequisites: &["Windows 10/11 64-bit"],
                 steps: &[
                     InstallStep {
-                        title: "ติดตั้ง Python 3.12 และติ๊ก Add to PATH",
+                        title: "ติดตั้ง Python 3.13 และติ๊ก Add to PATH",
                         detail: "หากใช้ไฟล์ .exe หน้าแรกด้านล่างสุดต้องติ๊ก \"Add python.exe to PATH\" ก่อนกด Install Now",
-                        command: Some("winget install -e --id Python.Python.3.12"),
+                        command: Some("winget install -e --id Python.Python.3.13"),
                         warning: Some("หากลืมติ๊ก Add to PATH จะพิมพ์ python ใน Terminal ไม่ได้"),
                     },
                     InstallStep {
@@ -1321,7 +1321,7 @@ pub static IT_TOOLS: &[ITTool] = &[
                     }
                 ],
                 verify_command: Some("python --version && pip --version"),
-                verify_expected: Some("Python 3.12.x และ pip 24.x"),
+                verify_expected: Some("Python 3.13.x และ pip 24.x / 25.x"),
                 troubleshooting: &[
                     TroubleshootingItem {
                         problem: "พิมพ์ python แล้วเปิดหน้า Microsoft Store แทน",
@@ -1335,9 +1335,9 @@ pub static IT_TOOLS: &[ITTool] = &[
                 prerequisites: &["Homebrew (แนะนำ)"],
                 steps: &[
                     InstallStep {
-                        title: "ติดตั้ง Python 3.12 ผ่าน Homebrew",
-                        detail: "รันคำสั่ง brew install python@3.12 ใน Terminal",
-                        command: Some("brew install python@3.12"),
+                        title: "ติดตั้ง Python 3 ผ่าน Homebrew",
+                        detail: "รันคำสั่ง brew install python ใน Terminal เพื่อรับ Python 3 รุ่นเสถียรล่าสุด",
+                        command: Some("brew install python"),
                         warning: None,
                     },
                     InstallStep {
@@ -1348,7 +1348,7 @@ pub static IT_TOOLS: &[ITTool] = &[
                     }
                 ],
                 verify_command: Some("python3 --version && pip3 --version"),
-                verify_expected: Some("Python 3.12.x"),
+                verify_expected: Some("Python 3.13.x"),
                 troubleshooting: &[
                     TroubleshootingItem {
                         problem: "รัน pip3 install แล้วขึ้น \"error: externally-managed-environment\"",
@@ -2414,16 +2414,16 @@ pub static IT_TOOLS: &[ITTool] = &[
                 installer_label: "Windows EDB Installer + pgAdmin 4 (.exe)",
                 file_size: "365 MB",
                 package_manager: PackageManager::Winget,
-                cli_command: "winget install -e --id PostgreSQL.PostgreSQL.16",
+                cli_command: "winget install -e --id PostgreSQL.PostgreSQL.17",
                 requirements: "Windows 10 / 11 (64-bit)",
                 architecture_note: "จดจำรหัสผ่านของ user \"postgres\" ที่ตั้งระหว่างติดตั้งไว้ให้ดี (ห้ามลืม!)",
             },
             macos: PlatformDownload {
                 url: "https://postgresapp.com/",
-                installer_label: "Postgres.app / Homebrew postgresql@16",
+                installer_label: "Postgres.app / Homebrew postgresql@17",
                 file_size: "185 MB",
                 package_manager: PackageManager::Brew,
-                cli_command: "brew install postgresql@16",
+                cli_command: "brew install postgresql@17",
                 requirements: "macOS 12 ขึ้นไป (Apple Silicon & Intel)",
                 architecture_note: "บน macOS สามารถใช้ Postgres.app (คลิกเปิด/ปิดง่าย) หรือ Homebrew Service ก็ได้",
             },
@@ -2434,9 +2434,9 @@ pub static IT_TOOLS: &[ITTool] = &[
                 prerequisites: &["Windows 10/11 64-bit", "พอร์ต 5432 ว่าง (ไม่มี Postgres เวอร์ชันเก่าชนกัน)"],
                 steps: &[
                     InstallStep {
-                        title: "ขั้นตอนที่ 1: ติดตั้ง PostgreSQL 16 พร้อม pgAdmin 4",
+                        title: "ขั้นตอนที่ 1: ติดตั้ง PostgreSQL 17 พร้อม pgAdmin 4",
                         detail: "เปิดไฟล์ตัวติดตั้ง EDB (.exe) เลือก Components ให้ครบทั้ง PostgreSQL Server, pgAdmin 4 และ Command Line Tools (ยกเลิก Stack Builder ในหน้าสุดท้ายได้)",
-                        command: Some("winget install -e --id PostgreSQL.PostgreSQL.16"),
+                        command: Some("winget install -e --id PostgreSQL.PostgreSQL.17"),
                         warning: None,
                     },
                     InstallStep {
@@ -2447,7 +2447,7 @@ pub static IT_TOOLS: &[ITTool] = &[
                     },
                     InstallStep {
                         title: "ขั้นตอนที่ 3: เพิ่มโฟลเดอร์ bin เข้า PATH เพื่อใช้คำสั่ง psql",
-                        detail: "เพิ่ม C:\\Program Files\\PostgreSQL\\16\\bin ลงใน System Environment Variables > Path แล้วเปิด PowerShell ใหม่",
+                        detail: "เพิ่ม C:\\Program Files\\PostgreSQL\\17\\bin ลงใน System Environment Variables > Path แล้วเปิด PowerShell ใหม่",
                         command: None,
                         warning: None,
                     },
@@ -2459,16 +2459,16 @@ pub static IT_TOOLS: &[ITTool] = &[
                     }
                 ],
                 verify_command: Some("psql --version"),
-                verify_expected: Some("psql (PostgreSQL) 16.x"),
+                verify_expected: Some("psql (PostgreSQL) 17.x"),
                 troubleshooting: &[
                     TroubleshootingItem {
                         problem: "พิมพ์ psql แล้วขึ้น \"not recognized\"",
-                        solution: "เพิ่ม C:\\Program Files\\PostgreSQL\\16\\bin ลงใน System Path แล้วปิดเปิด Terminal ใหม่",
+                        solution: "เพิ่ม C:\\Program Files\\PostgreSQL\\17\\bin ลงใน System Path แล้วปิดเปิด Terminal ใหม่",
                         command: None,
                     },
                     TroubleshootingItem {
                         problem: "เชื่อมต่อไม่ได้ ขึ้น \"connection refused on port 5432\"",
-                        solution: "เปิดแอป Services ของ Windows ค้นหา postgresql-x64-16 แล้วคลิกขวาเลือก Start",
+                        solution: "เปิดแอป Services ของ Windows ค้นหา postgresql-x64-17 แล้วคลิกขวาเลือก Start",
                         command: None,
                     }
                 ],
@@ -2478,15 +2478,15 @@ pub static IT_TOOLS: &[ITTool] = &[
                 prerequisites: &["Homebrew (แนะนำ)"],
                 steps: &[
                     InstallStep {
-                        title: "ขั้นตอนที่ 1: ติดตั้ง PostgreSQL 16 และสั่งเริ่มทำงานเบื้องหลัง",
+                        title: "ขั้นตอนที่ 1: ติดตั้ง PostgreSQL 17 และสั่งเริ่มทำงานเบื้องหลัง",
                         detail: "ติดตั้งและสั่งให้ Service เริ่มทำงานอัตโนมัติทุกครั้งที่เปิดเครื่อง",
-                        command: Some("brew install postgresql@16\nbrew services start postgresql@16"),
+                        command: Some("brew install postgresql@17\nbrew services start postgresql@17"),
                         warning: None,
                     },
                     InstallStep {
                         title: "ขั้นตอนที่ 2: เพิ่มคำสั่ง psql เข้า PATH ใน ~/.zshrc",
-                        detail: "เนื่องจากเป็นเวอร์ชันเจาะจง (@16) ต้องเพิ่มพาธเข้า zsh ก่อน",
-                        command: Some("echo 'export PATH=\"/opt/homebrew/opt/postgresql@16/bin:$PATH\"' >> ~/.zshrc\nsource ~/.zshrc"),
+                        detail: "เนื่องจากเป็นเวอร์ชันเจาะจง (@17) ต้องเพิ่มพาธเข้า zsh ก่อน",
+                        command: Some("echo 'export PATH=\"/opt/homebrew/opt/postgresql@17/bin:$PATH\"' >> ~/.zshrc\nsource ~/.zshrc"),
                         warning: None,
                     },
                     InstallStep {
@@ -2497,7 +2497,7 @@ pub static IT_TOOLS: &[ITTool] = &[
                     }
                 ],
                 verify_command: Some("psql --version && pg_isready"),
-                verify_expected: Some("psql 16.x และ /tmp:5432 - accepting connections"),
+                verify_expected: Some("psql 17.x และ /tmp:5432 - accepting connections"),
                 troubleshooting: &[
                     TroubleshootingItem {
                         problem: "ขึ้น error \"role postgres does not exist\"",
@@ -4167,12 +4167,12 @@ pub static IT_TOOLS: &[ITTool] = &[
         downloads: PlatformMap {
             windows: PlatformDownload {
                 url: "https://www.kali.org/get-kali/#kali-virtual-machines",
-                installer_label: "Kali Pre-built VirtualBox VM (.7z)",
+                installer_label: "Kali WSL 2 / Pre-built VirtualBox VM (.7z)",
                 file_size: "3.1 GB",
                 package_manager: PackageManager::Winget,
-                cli_command: "winget install -e --id 7zip.7zip",
-                requirements: "VirtualBox 7+, 7-Zip (สำหรับแตกไฟล์ .7z), RAM 8–16 GB, พื้นที่ว่าง 25 GB+",
-                architecture_note: "เลือกดาวน์โหลดหมวด \"Virtual Machines > VirtualBox 64-bit\" ไม่ต้องลงจากไฟล์ ISO เอง",
+                cli_command: "wsl --install -d kali-linux",
+                requirements: "Windows 10/11 (WSL 2) หรือ VirtualBox 7+, RAM 8–16 GB, พื้นที่ว่าง 25 GB+",
+                architecture_note: "ติดตั้งเร็วผ่าน WSL (wsl --install -d kali-linux) หรือดาวน์โหลด Pre-built VirtualBox VM จากเว็บไซต์ทางการ",
             },
             macos: PlatformDownload {
                 url: "https://www.kali.org/get-kali/#kali-virtual-machines",
@@ -9134,7 +9134,11 @@ pub static SYSTEM_CHECK_PROBES: &[ToolDetectionProbeEntry] = &[
         id: "python",
         windows: WindowsProbe {
             commands: &["python", "py"],
-            paths: &[],
+            paths: &[
+                "$env:LOCALAPPDATA\\Programs\\Python\\Python3*\\python.exe",
+                "C:\\Program Files\\Python3*\\python.exe",
+                "C:\\Python3*\\python.exe",
+            ],
             wsl_distro: None,
             vbox_match: None,
             version_cmd: Some("(python --version 2>$null)"),
@@ -9493,7 +9497,7 @@ pub static SYSTEM_CHECK_PROBES: &[ToolDetectionProbeEntry] = &[
         },
         macos: MacosProbe {
             commands: &[],
-            apps: &[],
+            apps: &["UTM.app"],
             vbox_match: Some("kali"),
             version_cmd: None,
         },
@@ -9517,8 +9521,12 @@ pub static SYSTEM_CHECK_PROBES: &[ToolDetectionProbeEntry] = &[
     ToolDetectionProbeEntry {
         id: "miniconda",
         windows: WindowsProbe {
-            commands: &["conda"],
-            paths: &["$env:USERPROFILE\\miniconda3\\Scripts\\conda.exe"],
+            commands: &[],
+            paths: &[
+                "$env:USERPROFILE\\miniconda3\\Scripts\\conda.exe",
+                "$env:LOCALAPPDATA\\miniconda3\\Scripts\\conda.exe",
+                "C:\\ProgramData\\miniconda3\\Scripts\\conda.exe",
+            ],
             wsl_distro: None,
             vbox_match: None,
             version_cmd: Some("(conda --version 2>$null)"),
@@ -9726,7 +9734,11 @@ pub static SYSTEM_CHECK_PROBES: &[ToolDetectionProbeEntry] = &[
         id: "visual-studio",
         windows: WindowsProbe {
             commands: &[],
-            paths: &["C:\\Program Files\\Microsoft Visual Studio\\2022\\Community\\Common7\\IDE\\devenv.exe", "C:\\Program Files\\Microsoft Visual Studio\\*\\Community\\Common7\\IDE\\devenv.exe"],
+            paths: &[
+                "C:\\Program Files\\Microsoft Visual Studio\\*\\Community\\Common7\\IDE\\devenv.exe",
+                "C:\\Program Files\\Microsoft Visual Studio\\*\\Professional\\Common7\\IDE\\devenv.exe",
+                "C:\\Program Files\\Microsoft Visual Studio\\*\\Enterprise\\Common7\\IDE\\devenv.exe",
+            ],
             wsl_distro: None,
             vbox_match: None,
             version_cmd: None,
@@ -9886,7 +9898,7 @@ pub static SYSTEM_CHECK_PROBES: &[ToolDetectionProbeEntry] = &[
         id: "windows-11",
         windows: WindowsProbe {
             commands: &[],
-            paths: &["C:\\Windows\\System32\\winver.exe"],
+            paths: &[],
             wsl_distro: None,
             vbox_match: Some("win11"),
             version_cmd: None,
@@ -9918,7 +9930,7 @@ pub static SYSTEM_CHECK_PROBES: &[ToolDetectionProbeEntry] = &[
         id: "windows-server-2022",
         windows: WindowsProbe {
             commands: &[],
-            paths: &["C:\\Windows\\System32\\ServerManager.exe"],
+            paths: &[],
             wsl_distro: None,
             vbox_match: Some("2022"),
             version_cmd: None,
@@ -9934,7 +9946,7 @@ pub static SYSTEM_CHECK_PROBES: &[ToolDetectionProbeEntry] = &[
         id: "windows-server-2025",
         windows: WindowsProbe {
             commands: &[],
-            paths: &["C:\\Windows\\System32\\ServerManager.exe"],
+            paths: &[],
             wsl_distro: None,
             vbox_match: Some("2025"),
             version_cmd: None,
@@ -9951,7 +9963,7 @@ pub static SYSTEM_CHECK_PROBES: &[ToolDetectionProbeEntry] = &[
         windows: WindowsProbe {
             commands: &[],
             paths: &[],
-            wsl_distro: Some("Ubuntu"),
+            wsl_distro: None,
             vbox_match: Some("ubuntu"),
             version_cmd: None,
         },

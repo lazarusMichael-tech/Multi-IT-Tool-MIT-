@@ -351,7 +351,11 @@ pub fn Sidebar(
                         class="w-full flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 transition-colors cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-blue-600"
                     >
                         <UiIcon name="shield-check" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                        <span>"ความปลอดภัย & ข้อตกลง (PDPA)"</span>
+                        <span>"ความปลอดภัย & PDPA"</span>
+                        <span aria-hidden="true">"·"</span>
+                        <span class="font-mono tabular-nums text-[10px] text-slate-400 dark:text-slate-500">
+                            {concat!("v", env!("CARGO_PKG_VERSION"))}
+                        </span>
                     </button>
                 </div>
             </div>

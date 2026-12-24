@@ -26,13 +26,14 @@ use crate::system_check::{
     should_trigger_focus_rescan, AUTO_RESCAN_COOLDOWN_MS,
 };
 use crate::toolkit_logic::{
-    filter_commands, filter_tools, generate_install_script, get_category_counts,
-    get_platform_download, get_upgrade_cli_command, toggle_id_in_list,
+    export_custom_pack_json, filter_commands, filter_tools, filter_tools_extended,
+    generate_install_script, get_category_counts, get_platform_download, get_upgrade_cli_command,
+    merge_queue_ids, parse_custom_pack_json, toggle_id_in_list, CatalogFilterOptions,
 };
 use crate::types::{
     CommandGroup, DetectedHostOS, HistoryStatus, InstallAction, InstallComplexity, InstallJobState,
-    InstallPhase, InstallStatus, NativeInstallProgressEvent, PlatformOS, QueuedInstallTask,
-    ToolCategoryId,
+    InstallPhase, InstallStatus, InstallStatusFilter, NativeInstallProgressEvent, PlatformOS,
+    QueuedInstallTask, ToolCategoryId,
 };
 use crate::uninstall_policy::{get_tool_uninstall_policy, get_uninstall_cli_preview};
 
@@ -165,6 +166,94 @@ fn toolkit_logic_filters_counts_and_scripts() {
     let added = toggle_id_in_list(&[s("vscode")], "git");
     assert_eq!(added, vec![s("vscode"), s("git")]);
     assert_eq!(toggle_id_in_list(&added, "vscode"), vec![s("git")]);
+
+    // Extended filters: status filter, hide_unsupported_os, and Thai/English search aliases
+    let installed_only = filter_tools_extended(
+        IT_TOOLS,
+        &CatalogFilterOptions {
+            category: ToolCategoryId::All,
+            query: "",
+            favorites: &[],
+            complexity: None,
+            status_filter: InstallStatusFilter::Installed,
+            installed_ids: &[s("vscode"), s("git")],
+            updatable_ids: &[s("git")],
+            hide_unsupported_os: false,
+            selected_os: PlatformOS::Windows,
+        },
+    );
+    assert_eq!(installed_only.len(), 2);
+
+    let has_update_only = filter_tools_extended(
+        IT_TOOLS,
+        &CatalogFilterOptions {
+            category: ToolCategoryId::All,
+            query: "",
+            favorites: &[],
+            complexity: None,
+            status_filter: InstallStatusFilter::HasUpdate,
+            installed_ids: &[s("vscode"), s("git")],
+            updatable_ids: &[s("git"), s("docker")],
+            hide_unsupported_os: false,
+            selected_os: PlatformOS::Windows,
+        },
+    );
+    assert_eq!(has_update_only.len(), 1);
+    assert_eq!(has_update_only[0].id, "git");
+
+    let win_supported = filter_tools_extended(
+        IT_TOOLS,
+        &CatalogFilterOptions {
+            category: ToolCategoryId::All,
+            query: "",
+            favorites: &[],
+            complexity: None,
+            status_filter: InstallStatusFilter::All,
+            installed_ids: &[],
+            updatable_ids: &[],
+            hide_unsupported_os: true,
+            selected_os: PlatformOS::Windows,
+        },
+    );
+    assert!(!win_supported.iter().any(|t| t.id == "iterm2"));
+    assert!(win_supported.iter().any(|t| t.id == "windows-terminal"));
+
+    let thai_db = filter_tools(IT_TOOLS, ToolCategoryId::All, "ฐานข้อมูล", &[], None);
+    assert!(thai_db.iter().any(|t| t.id == "postgresql"));
+    assert!(thai_db.iter().any(|t| t.id == "dbeaver"));
+
+    let csharp_alias = filter_tools(IT_TOOLS, ToolCategoryId::All, "csharp", &[], None);
+    assert!(csharp_alias.iter().any(|t| t.id == "dotnet-sdk"));
+
+    // Custom Pack Export/Import (.mitpack.json) strict allowlist validation
+    let all_ids: Vec<&str> = IT_TOOLS.iter().map(|t| t.id).collect();
+    let exported = export_custom_pack_json(
+        "CS101 Lab",
+        &[s("vscode"), s("git; rm -rf /"), s("python"), s("vscode")],
+        &all_ids,
+        PlatformOS::Windows,
+        "2026-12-24T06:00:00.000Z",
+    );
+    let parsed_pack = parse_custom_pack_json(&exported, &all_ids);
+    assert!(parsed_pack.ok);
+    assert_eq!(parsed_pack.name.as_deref(), Some("CS101 Lab"));
+    assert_eq!(parsed_pack.tool_ids, vec![s("vscode"), s("python")]);
+
+    let dirty_import = parse_custom_pack_json(
+        r#"{"mitPack":1,"name":"Lab","toolIds":["git","../evil","unknown-id","docker"]}"#,
+        &all_ids,
+    );
+    assert!(dirty_import.ok);
+    assert_eq!(dirty_import.tool_ids, vec![s("git"), s("docker")]);
+    assert_eq!(dirty_import.ignored_ids, vec![s("../evil"), s("unknown-id")]);
+
+    let bad_import = parse_custom_pack_json(r#"{"mitPack":1,"name":"Bad","toolIds":["evil;whoami"]}"#, &all_ids);
+    assert!(!bad_import.ok);
+
+    assert_eq!(
+        merge_queue_ids(&[s("vscode"), s("git")], &[s("git"), s("python")]),
+        vec![s("vscode"), s("git"), s("python")]
+    );
 }
 
 #[test]
@@ -527,6 +616,7 @@ PS C:\Users\Student> ./mit-system-check.ps1
     let scanner_rs = fs::read_to_string(root.join("src-tauri/src/scanner.rs")).unwrap();
     let installer_rs = fs::read_to_string(root.join("src-tauri/src/installer.rs")).unwrap();
     let uninstaller_rs = fs::read_to_string(root.join("src-tauri/src/uninstaller.rs")).unwrap();
+    let doctor_rs = fs::read_to_string(root.join("src-tauri/src/doctor.rs")).unwrap();
 
     for tool in IT_TOOLS {
         assert!(scanner_rs.contains(&format!("\"{}\"", tool.id)), "scanner missing {}", tool.id);
@@ -541,6 +631,89 @@ PS C:\Users\Student> ./mit-system-check.ps1
     ] {
         assert!(!installer_rs.contains(banned), "installer contains {banned}");
         assert!(!uninstaller_rs.contains(banned), "uninstaller contains {banned}");
+        assert!(!doctor_rs.contains(banned), "doctor contains {banned}");
+    }
+
+    // Strict parity: every tool's catalog CLI command must match src-tauri/src/installer.rs INSTALL_SPECS
+    // so InstallConsentModal and Batch Scripts never diverge from what the Rust backend actually executes.
+    let specs_body = installer_rs
+        .split("pub static INSTALL_SPECS")
+        .nth(1)
+        .and_then(|s| s.split("pub static MANUAL_DOWNLOAD_TOOLS").next())
+        .expect("INSTALL_SPECS section in installer.rs");
+    let manual_body = installer_rs
+        .split("pub static MANUAL_DOWNLOAD_TOOLS")
+        .nth(1)
+        .and_then(|s| s.split("pub fn get_install_spec").next())
+        .expect("MANUAL_DOWNLOAD_TOOLS section in installer.rs");
+
+    for tool in IT_TOOLS {
+        if tool.manual_download_only {
+            assert!(
+                manual_body.contains(&format!("\"{}\"", tool.id)),
+                "manual tool {} missing from installer.rs MANUAL_DOWNLOAD_TOOLS",
+                tool.id
+            );
+            continue;
+        }
+
+        let needle = format!("id: \"{}\",", tool.id);
+        let entry_start = specs_body
+            .find(&needle)
+            .unwrap_or_else(|| panic!("tool {} missing from installer.rs INSTALL_SPECS", tool.id));
+        let entry_slice = &specs_body[entry_start..];
+        let entry_end = entry_slice
+            .find("\n    },")
+            .unwrap_or(entry_slice.len());
+        let entry = &entry_slice[..entry_end];
+
+        let win_part = entry
+            .split("windows:")
+            .nth(1)
+            .and_then(|s| s.split("macos:").next())
+            .expect("windows spec");
+        let mac_part = entry.split("macos:").nth(1).expect("macos spec");
+
+        let extract_expected_cli = |part: &str| -> Option<String> {
+            let trimmed = part.trim();
+            if trimmed.starts_with("None") {
+                return None;
+            }
+            if let Some(rest) = trimmed.strip_prefix("winget_spec!(\"") {
+                let pkg = rest.split('"').next()?;
+                return Some(format!("winget install -e --id {pkg}"));
+            }
+            if let Some(rest) = trimmed.strip_prefix("brew_cask_spec!(\"") {
+                let pkg = rest.split('"').next()?;
+                return Some(format!("brew install --cask {pkg}"));
+            }
+            if let Some(rest) = trimmed.strip_prefix("brew_spec!(\"") {
+                let pkg = rest.split('"').next()?;
+                return Some(format!("brew install {pkg}"));
+            }
+            if trimmed.contains("bin: \"wsl\"") {
+                let distro = trimmed.split("\"-d\",").nth(1)?.split('"').nth(1)?;
+                return Some(format!("wsl --install -d {distro}"));
+            }
+            panic!("unexpected spec syntax for {}: {trimmed}", tool.id);
+        };
+
+        if let Some(win_cli) = extract_expected_cli(win_part) {
+            assert_eq!(
+                tool.downloads.windows.cli_command.trim(),
+                win_cli,
+                "Windows CLI parity mismatch for {}",
+                tool.id
+            );
+        }
+        if let Some(mac_cli) = extract_expected_cli(mac_part) {
+            assert_eq!(
+                tool.downloads.macos.cli_command.trim(),
+                mac_cli,
+                "macOS CLI parity mismatch for {}",
+                tool.id
+            );
+        }
     }
 }
 

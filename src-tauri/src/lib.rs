@@ -1,3 +1,4 @@
+pub mod doctor;
 pub mod installer;
 pub mod scanner;
 pub mod security;
@@ -6,6 +7,8 @@ pub mod uninstaller;
 use std::collections::HashSet;
 
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+
+use crate::doctor::{run_env_doctor, EnvDoctorReport};
 
 use crate::installer::{
     check_available_updates, install_tools_batch_with_updates, CancelInstallResult, InstallerState,
@@ -23,6 +26,11 @@ const INSTALL_PROGRESS_EVENT: &str = "mit:install-progress";
 async fn mit_scan_installed_tools(tool_ids: Option<Vec<String>>) -> SystemCheckPayload {
     let safe_ids = tool_ids.map(|ids| validate_install_tool_ids(&ids, 128));
     scan_installed_tools(safe_ids).await
+}
+
+#[tauri::command]
+async fn mit_run_env_doctor() -> EnvDoctorReport {
+    run_env_doctor().await
 }
 
 #[tauri::command]
@@ -160,6 +168,7 @@ pub fn run() {
         .plugin(security_navigation_plugin())
         .invoke_handler(tauri::generate_handler![
             mit_scan_installed_tools,
+            mit_run_env_doctor,
             mit_check_available_updates,
             mit_install_tool,
             mit_install_batch,

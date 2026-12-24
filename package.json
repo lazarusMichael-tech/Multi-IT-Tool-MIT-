@@ -1,7 +1,7 @@
 {
   "name": "multi-it-tool",
   "private": true,
-  "version": "1.11.2",
+  "version": "1.12.1",
   "description": "Multi IT Tool (MIT) — ศูนย์รวมเครื่องมือ คู่มือติดตั้ง และระบบติดตั้งอัตโนมัติสำหรับนักศึกษาสายไอที (Full-Stack Rust + Tauri v2)",
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "preview": "vite preview --port=1420 --strictPort --host=localhost",
     "clean": "node -e \"const fs=require('fs');['dist','src/pkg'].forEach(p=>fs.rmSync(p,{recursive:true,force:true}))\"",
     "lint": "cargo clippy --workspace --all-targets -- -D warnings && cargo check --manifest-path src-tauri/Cargo.toml",
-    "test": "cargo test --workspace && cargo test --manifest-path src-tauri/Cargo.toml",
+    "test": "cargo test -p mit-core && cargo test --manifest-path src-tauri/Cargo.toml",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",
     "desktop:run": "tauri dev",

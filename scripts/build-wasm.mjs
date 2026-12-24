@@ -128,9 +128,11 @@ function main() {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(outDir, { recursive: true });
 
+  const cargoTargetRoot = process.env.CARGO_TARGET_DIR
+    ? path.resolve(ROOT, process.env.CARGO_TARGET_DIR)
+    : path.join(ROOT, 'target');
   const wasmPath = path.join(
-    ROOT,
-    'target',
+    cargoTargetRoot,
     'wasm32-unknown-unknown',
     targetDirName,
     'mit_ui.wasm'

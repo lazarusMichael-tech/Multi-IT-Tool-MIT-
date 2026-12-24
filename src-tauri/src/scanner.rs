@@ -197,6 +197,23 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
         id: "python",
         windows: OsProbe {
             commands: &["python", "py"],
+            globs: &[
+                GlobProbe {
+                    base_dir: r"%LOCALAPPDATA%\Programs\Python",
+                    pattern: r"(?i)^Python3\d+$",
+                    sub_path: "python.exe",
+                },
+                GlobProbe {
+                    base_dir: r"C:\Program Files",
+                    pattern: r"(?i)^Python3\d+$",
+                    sub_path: "python.exe",
+                },
+                GlobProbe {
+                    base_dir: r"C:\",
+                    pattern: r"(?i)^Python3\d+$",
+                    sub_path: "python.exe",
+                },
+            ],
             version_args: Some(("python", &["--version"])),
             ..OsProbe::empty()
         },
@@ -508,6 +525,7 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
             ..OsProbe::empty()
         },
         macos: OsProbe {
+            apps: &["UTM.app"],
             vbox_match: Some("kali"),
             ..OsProbe::empty()
         },
@@ -531,13 +549,21 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
     ToolProbeEntry {
         id: "miniconda",
         windows: OsProbe {
-            commands: &["conda"],
-            paths: &[r"%USERPROFILE%\miniconda3\Scripts\conda.exe"],
+            paths: &[
+                r"%USERPROFILE%\miniconda3\Scripts\conda.exe",
+                r"%LOCALAPPDATA%\miniconda3\Scripts\conda.exe",
+                r"C:\ProgramData\miniconda3\Scripts\conda.exe",
+            ],
             version_args: Some(("conda", &["--version"])),
             ..OsProbe::empty()
         },
         macos: OsProbe {
-            commands: &["conda"],
+            paths: &[
+                "%HOME%/miniconda3/bin/conda",
+                "/opt/miniconda3/bin/conda",
+                "/opt/homebrew/Caskroom/miniconda",
+                "/usr/local/Caskroom/miniconda",
+            ],
             version_args: Some(("conda", &["--version"])),
             ..OsProbe::empty()
         },
@@ -709,11 +735,23 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
     ToolProbeEntry {
         id: "visual-studio",
         windows: OsProbe {
-            globs: &[GlobProbe {
-                base_dir: r"C:\Program Files\Microsoft Visual Studio",
-                pattern: r"^\d{4}$",
-                sub_path: r"Community\Common7\IDE\devenv.exe",
-            }],
+            globs: &[
+                GlobProbe {
+                    base_dir: r"C:\Program Files\Microsoft Visual Studio",
+                    pattern: r"^\d{4}$",
+                    sub_path: r"Community\Common7\IDE\devenv.exe",
+                },
+                GlobProbe {
+                    base_dir: r"C:\Program Files\Microsoft Visual Studio",
+                    pattern: r"^\d{4}$",
+                    sub_path: r"Professional\Common7\IDE\devenv.exe",
+                },
+                GlobProbe {
+                    base_dir: r"C:\Program Files\Microsoft Visual Studio",
+                    pattern: r"^\d{4}$",
+                    sub_path: r"Enterprise\Common7\IDE\devenv.exe",
+                },
+            ],
             ..OsProbe::empty()
         },
         macos: OsProbe::empty(),
@@ -842,7 +880,6 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
     ToolProbeEntry {
         id: "windows-11",
         windows: OsProbe {
-            paths: &[r"C:\Windows\System32\winver.exe"],
             vbox_match: Some("win11"),
             ..OsProbe::empty()
         },
@@ -865,7 +902,6 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
     ToolProbeEntry {
         id: "windows-server-2022",
         windows: OsProbe {
-            paths: &[r"C:\Windows\System32\ServerManager.exe"],
             vbox_match: Some("2022"),
             ..OsProbe::empty()
         },
@@ -877,7 +913,6 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
     ToolProbeEntry {
         id: "windows-server-2025",
         windows: OsProbe {
-            paths: &[r"C:\Windows\System32\ServerManager.exe"],
             vbox_match: Some("2025"),
             ..OsProbe::empty()
         },
@@ -889,7 +924,6 @@ pub static TOOL_PROBES: &[ToolProbeEntry] = &[
     ToolProbeEntry {
         id: "ubuntu-desktop",
         windows: OsProbe {
-            wsl_distro: Some("Ubuntu"),
             vbox_match: Some("ubuntu"),
             ..OsProbe::empty()
         },
@@ -1149,7 +1183,82 @@ pub fn decode_command_output(bytes: &[u8]) -> String {
         .to_string()
 }
 
-fn build_hidden_tokio_command(bin: &str, args: &[&str]) -> TokioCommand {
+/// Reads the latest Machine + User `PATH` from the Windows Registry (read-only via `reg query`,
+/// zero shell) so newly installed CLI tools are visible to the scanner without restarting MIT.
+#[cfg(windows)]
+pub(crate) async fn read_refreshed_windows_path(sem: &Semaphore) -> Option<String> {
+    let parse_reg_path = |raw: &str| -> Option<String> {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.to_ascii_lowercase().starts_with("path") {
+                if let Some(idx) = trimmed.find("REG_EXPAND_SZ").or_else(|| trimmed.find("REG_SZ")) {
+                    let after_type = &trimmed[idx..];
+                    if let Some(sp) = after_type.find(char::is_whitespace) {
+                        let val = after_type[sp..].trim();
+                        if !val.is_empty() {
+                            return Some(expand_env_path(val));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    let (sys_out, user_out) = tokio::join!(
+        run_command_safe_with_path(
+            "reg",
+            &[
+                "query",
+                r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+                "/v",
+                "Path",
+            ],
+            1500,
+            sem,
+            None,
+        ),
+        run_command_safe_with_path("reg", &["query", r"HKCU\Environment", "/v", "Path"], 1500, sem, None),
+    );
+
+    let mut parts: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        let winget_links = format!(r"{local_app_data}\Microsoft\WinGet\Links");
+        if seen.insert(winget_links.to_ascii_lowercase()) {
+            parts.push(winget_links);
+        }
+    }
+
+    for source in [
+        sys_out.as_deref().and_then(parse_reg_path),
+        user_out.as_deref().and_then(parse_reg_path),
+        std::env::var("PATH").ok(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for entry in source.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            if seen.insert(entry.to_ascii_lowercase()) {
+                parts.push(entry.to_string());
+            }
+        }
+    }
+
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(";"))
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) async fn read_refreshed_windows_path(_sem: &Semaphore) -> Option<String> {
+    None
+}
+
+fn build_hidden_tokio_command(bin: &str, args: &[&str], path_override: Option<&str>) -> TokioCommand {
     let mut std_cmd = std::process::Command::new(bin);
     std_cmd
         .args(args)
@@ -1162,8 +1271,10 @@ fn build_hidden_tokio_command(bin: &str, args: &[&str]) -> TokioCommand {
         use std::os::windows::process::CommandExt;
         std_cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
 
-        // Ensure WinGet portable shims are visible even if installed after app launch
-        if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        if let Some(refreshed) = path_override {
+            std_cmd.env("PATH", refreshed);
+        } else if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+            // Ensure WinGet portable shims are visible even if installed after app launch
             let winget_links = format!(r"{local_app_data}\Microsoft\WinGet\Links");
             let current_path = std::env::var("PATH").unwrap_or_default();
             if !current_path
@@ -1177,8 +1288,14 @@ fn build_hidden_tokio_command(bin: &str, args: &[&str]) -> TokioCommand {
 
     #[cfg(target_os = "macos")]
     {
+        let _ = path_override;
         let current_path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".into());
         std_cmd.env("PATH", format!("/opt/homebrew/bin:/usr/local/bin:{current_path}"));
+    }
+
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        let _ = path_override;
     }
 
     let mut cmd = TokioCommand::from(std_cmd);
@@ -1186,14 +1303,15 @@ fn build_hidden_tokio_command(bin: &str, args: &[&str]) -> TokioCommand {
     cmd
 }
 
-async fn run_command_safe(
+async fn run_command_safe_with_path(
     bin: &str,
     args: &[&str],
     timeout_ms: u64,
     sem: &Semaphore,
+    path_override: Option<&str>,
 ) -> Option<String> {
     let _permit = sem.acquire().await.ok()?;
-    let mut cmd = build_hidden_tokio_command(bin, args);
+    let mut cmd = build_hidden_tokio_command(bin, args, path_override);
     let output = tokio::time::timeout(Duration::from_millis(timeout_ms), cmd.output())
         .await
         .ok()?
@@ -1215,12 +1333,63 @@ async fn run_command_safe(
     Some(combined)
 }
 
-async fn command_exists(cmd: &str, is_win: bool, sem: &Semaphore) -> bool {
+/// Filters out Windows Store App Execution Alias stubs (`...\Microsoft\WindowsApps\python*.exe`)
+/// so a fresh Windows machine without Python is never falsely marked as installed.
+pub fn is_windows_python_store_stub(path_line: &str, cmd: &str) -> bool {
+    if !matches!(cmd.to_ascii_lowercase().as_str(), "python" | "python3") {
+        return false;
+    }
+    let normalized = path_line.trim().replace('/', "\\").to_ascii_lowercase();
+    normalized.contains("\\microsoft\\windowsapps\\python")
+}
+
+async fn command_exists(
+    cmd: &str,
+    is_win: bool,
+    sem: &Semaphore,
+    path_override: Option<&str>,
+) -> bool {
     let lookup_bin = if is_win { "where" } else { "which" };
-    run_command_safe(lookup_bin, &[cmd], 2000, sem)
-        .await
-        .map(|s| !s.is_empty())
-        .unwrap_or(false)
+    let Some(out) = run_command_safe_with_path(lookup_bin, &[cmd], 2000, sem, path_override).await
+    else {
+        return false;
+    };
+
+    if is_win {
+        return out
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .any(|line| !is_windows_python_store_stub(line, cmd));
+    }
+
+    // macOS: `/usr/bin/{java,javac,clang++,g++,git,python3}` exist as Apple stub shims even when
+    // no JDK or Xcode Command Line Tools are installed. Verify without spawning interactive popups.
+    let lines: Vec<&str> = out
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.is_empty() {
+        return false;
+    }
+
+    if cfg!(target_os = "macos")
+        && lines.iter().all(|p| p.starts_with("/usr/bin/"))
+    {
+        if matches!(cmd, "java" | "javac") {
+            return run_command_safe_with_path("/usr/libexec/java_home", &[], 2000, sem, None)
+                .await
+                .is_some();
+        }
+        if matches!(cmd, "clang++" | "g++" | "git" | "python3") {
+            return run_command_safe_with_path("xcode-select", &["-p"], 2000, sem, None)
+                .await
+                .is_some();
+        }
+    }
+
+    true
 }
 
 fn match_glob_dir(glob: &GlobProbe) -> bool {
@@ -1361,23 +1530,25 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
     };
 
     let sem = Arc::new(Semaphore::new(16));
+    let refreshed_path = Arc::new(read_refreshed_windows_path(&sem).await);
 
     let (wsl_out, vbox_out, winget_list_out) = tokio::join!(
         async {
             if is_win {
-                run_command_safe("wsl", &["-l", "-q"], 2500, &sem).await
+                run_command_safe_with_path("wsl", &["-l", "-q"], 2500, &sem, refreshed_path.as_deref()).await
             } else {
                 None
             }
         },
-        run_command_safe("VBoxManage", &["list", "vms"], 2500, &sem),
+        run_command_safe_with_path("VBoxManage", &["list", "vms"], 2500, &sem, refreshed_path.as_deref()),
         async {
             if is_win {
-                run_command_safe(
+                run_command_safe_with_path(
                     "winget",
                     &["list", "--disable-interactivity", "--accept-source-agreements"],
-                    12000,
+                    20000,
                     &sem,
+                    refreshed_path.as_deref(),
                 )
                 .await
             } else {
@@ -1404,6 +1575,7 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
         let wsl_text = Arc::clone(&wsl_text);
         let vbox_text = Arc::clone(&vbox_text);
         let winget_installed = Arc::clone(&winget_installed);
+        let refreshed_path = Arc::clone(&refreshed_path);
 
         join_set.spawn(async move {
             let winget_entry = winget_installed.get(id);
@@ -1455,7 +1627,7 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
 
             if !found {
                 for cmd in probe.commands {
-                    if command_exists(cmd, is_win, &sem).await {
+                    if command_exists(cmd, is_win, &sem, refreshed_path.as_deref()).await {
                         found = true;
                         break;
                     }
@@ -1470,14 +1642,16 @@ pub async fn scan_installed_tools(requested_ids: Option<Vec<String>>) -> SystemC
             let version = if winget_version.is_some() {
                 winget_version
             } else if let Some((bin, args)) = probe.version_args {
-                run_command_safe(bin, args, 2500, &sem).await.and_then(|out| {
-                    let first_line = out.lines().next()?.trim();
-                    if first_line.is_empty() {
-                        None
-                    } else {
-                        Some(first_line.chars().take(48).collect::<String>())
-                    }
-                })
+                run_command_safe_with_path(bin, args, 2500, &sem, refreshed_path.as_deref())
+                    .await
+                    .and_then(|out| {
+                        let first_line = out.lines().next()?.trim();
+                        if first_line.is_empty() {
+                            None
+                        } else {
+                            Some(first_line.chars().take(48).collect::<String>())
+                        }
+                    })
             } else {
                 None
             };
@@ -1529,10 +1703,44 @@ mod tests {
                 || entry.windows.wsl_distro.is_some()
                 || entry.windows.vbox_match.is_some();
             let has_mac = !entry.macos.commands.is_empty()
+                || !entry.macos.paths.is_empty()
                 || !entry.macos.apps.is_empty()
                 || entry.macos.vbox_match.is_some();
             assert!(has_win || has_mac, "missing any OS probe for {}", entry.id);
         }
+
+        // Guard against known false-positive probes on Windows/macOS
+        let win11 = find_probe("windows-11").unwrap();
+        assert!(win11.windows.paths.is_empty());
+        let srv22 = find_probe("windows-server-2022").unwrap();
+        assert!(srv22.windows.paths.is_empty());
+        let srv25 = find_probe("windows-server-2025").unwrap();
+        assert!(srv25.windows.paths.is_empty());
+        let miniconda = find_probe("miniconda").unwrap();
+        assert!(miniconda.windows.commands.is_empty());
+        assert!(miniconda.macos.commands.is_empty());
+        let kali = find_probe("kali-linux").unwrap();
+        assert!(kali.macos.apps.contains(&"UTM.app"));
+    }
+
+    #[test]
+    fn filters_windows_store_python_execution_alias_stub() {
+        assert!(is_windows_python_store_stub(
+            r"C:\Users\Student\AppData\Local\Microsoft\WindowsApps\python.exe",
+            "python"
+        ));
+        assert!(is_windows_python_store_stub(
+            r"C:\Users\Student\AppData\Local\Microsoft\WindowsApps\python3.exe",
+            "python3"
+        ));
+        assert!(!is_windows_python_store_stub(
+            r"C:\Users\Student\AppData\Local\Programs\Python\Python313\python.exe",
+            "python"
+        ));
+        assert!(!is_windows_python_store_stub(
+            r"C:\Users\Student\AppData\Local\Microsoft\WindowsApps\wt.exe",
+            "wt"
+        ));
     }
 
     #[test]

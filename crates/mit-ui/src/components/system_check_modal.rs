@@ -5,7 +5,7 @@ use mit_core::install_progress::{format_scan_timestamp_thai, get_os_display_name
 use mit_core::system_check::{
     generate_system_check_script, merge_installed_state, parse_system_check_result,
 };
-use mit_core::types::{DetectedHostOS, PlatformOS};
+use mit_core::types::{DetectedHostOS, DoctorCheckStatus, EnvDoctorReport, PlatformOS};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 use crate::bridge::{local_tz_offset_minutes_for_iso, now_iso_string};
@@ -33,6 +33,7 @@ pub struct ApplyScanPayload {
 enum ModalTab {
     Scan,
     Summary,
+    Doctor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,6 +53,9 @@ pub fn SystemCheckModal(
     last_scanned_at: Signal<Option<String>>,
     is_auto_scanning: Signal<bool>,
     is_native_bridge: bool,
+    doctor_report: Signal<Option<EnvDoctorReport>>,
+    is_running_doctor: Signal<bool>,
+    on_run_doctor: Callback<()>,
     on_close: Callback<()>,
     on_select_os: Callback<PlatformOS>,
     on_switch_to_host: Callback<()>,
@@ -238,6 +242,25 @@ pub fn SystemCheckModal(
                                     >
                                         {format!("สรุปสถานะในเครื่อง ({}/{})", installed.len(), IT_TOOLS.len())}
                                     </button>
+                                    <button
+                                        type="button"
+                                        role="tab"
+                                        data-testid="system-check-doctor-tab"
+                                        aria-selected=(cur_tab == ModalTab::Doctor).to_string()
+                                        on:click=move |_| {
+                                            active_tab.set(ModalTab::Doctor);
+                                            if is_native_bridge && doctor_report.with_untracked(|r| r.is_none()) {
+                                                on_run_doctor.run(());
+                                            }
+                                        }
+                                        class=if cur_tab == ModalTab::Doctor {
+                                            "px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                                        } else {
+                                            "px-3.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
+                                        }
+                                    >
+                                        "ตรวจสุขภาพเครื่อง (Env Doctor)"
+                                    </button>
                                 </div>
 
                                 <div class="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 pb-2.5">
@@ -273,7 +296,110 @@ pub fn SystemCheckModal(
                                     </div>
                                 })}
 
-                                {if cur_tab == ModalTab::Scan {
+                                {if cur_tab == ModalTab::Doctor {
+                                    let running_doc = is_running_doctor.get();
+                                    let report_opt = doctor_report.get();
+                                    view! {
+                                        <div data-testid="env-doctor-panel" class="space-y-4">
+                                            <div class="flex flex-wrap items-center justify-between gap-3">
+                                                <div class="space-y-0.5">
+                                                    <h3 class="text-sm font-semibold text-slate-900 dark:text-white">
+                                                        "Environment Doctor — ตรวจสุขภาพสภาพแวดล้อมนักพัฒนา (Read-Only)"
+                                                    </h3>
+                                                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                                                        "ตรวจสอบ winget/Homebrew, การตั้งค่า Git, JAVA_HOME, ลำดับ Python PATH, พอร์ตชนกัน และ WSL/Xcode CLT โดยไม่แก้ไขระบบ"
+                                                    </p>
+                                                </div>
+                                                {is_native_bridge.then(|| view! {
+                                                    <button
+                                                        type="button"
+                                                        on:click=move |_| on_run_doctor.run(())
+                                                        disabled=running_doc
+                                                        class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+                                                    >
+                                                        <UiIcon name="refresh" class=if running_doc { "w-3.5 h-3.5 animate-spin" } else { "w-3.5 h-3.5" } />
+                                                        <span>{if running_doc { "กำลังตรวจ..." } else { "ตรวจสุขภาพเครื่องซ้ำ" }}</span>
+                                                    </button>
+                                                })}
+                                            </div>
+
+                                            {if !is_native_bridge {
+                                                view! {
+                                                    <div class="p-8 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 space-y-2">
+                                                        <p class="text-sm font-semibold text-slate-900 dark:text-white">"ฟีเจอร์นี้ทำงานอัตโนมัติในแอป Desktop (Tauri)"</p>
+                                                        <p class="text-xs text-slate-500 dark:text-slate-400">"เปิดแอป Multi IT Tool บน Windows หรือ macOS เพื่อตรวจสุขภาพเครื่องแบบ Read-Only ทันที"</p>
+                                                    </div>
+                                                }.into_any()
+                                            } else if running_doc && report_opt.is_none() {
+                                                view! {
+                                                    <div class="p-10 text-center rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                                                        <UiIcon name="loader" class="w-6 h-6 mx-auto text-blue-600 dark:text-blue-400 animate-spin" />
+                                                        <p class="text-xs text-slate-600 dark:text-slate-400">"กำลังตรวจสอบสภาพแวดล้อมเครื่อง..."</p>
+                                                    </div>
+                                                }.into_any()
+                                            } else if let Some(report) = report_opt {
+                                                view! {
+                                                    <div class="space-y-3">
+                                                        {report.checks.into_iter().map(|chk| {
+                                                            let (badge_cls, badge_lbl, icon_name) = match chk.status {
+                                                                DoctorCheckStatus::Ok => (
+                                                                    "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-900/70",
+                                                                    "พร้อมใช้งาน",
+                                                                    "check-circle",
+                                                                ),
+                                                                DoctorCheckStatus::Warn => (
+                                                                    "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/45 dark:text-amber-300 dark:border-amber-900/70",
+                                                                    "คำแนะนำ",
+                                                                    "alert-triangle",
+                                                                ),
+                                                                DoctorCheckStatus::Error => (
+                                                                    "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/45 dark:text-rose-300 dark:border-rose-900/70",
+                                                                    "ควรแก้ไข",
+                                                                    "x-circle",
+                                                                ),
+                                                            };
+                                                            view! {
+                                                                <div class="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 space-y-2">
+                                                                    <div class="flex flex-wrap items-start justify-between gap-2">
+                                                                        <div class="space-y-0.5 min-w-0">
+                                                                            <p class="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">{chk.title}</p>
+                                                                            <p class="text-xs font-medium text-slate-700 dark:text-slate-300">{chk.summary}</p>
+                                                                        </div>
+                                                                        <span class=format!("inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 {badge_cls}")>
+                                                                            <UiIcon name=icon_name class="w-3 h-3 shrink-0" />
+                                                                            <span>{badge_lbl}</span>
+                                                                        </span>
+                                                                    </div>
+                                                                    {chk.detail.map(|d| view! {
+                                                                        <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">{d}</p>
+                                                                    })}
+                                                                    {chk.fix_command.map(|cmd| {
+                                                                        let cmd_sig = Signal::derive({
+                                                                            let c = cmd.clone();
+                                                                            move || c.clone()
+                                                                        });
+                                                                        view! {
+                                                                            <div class="p-2.5 rounded-lg bg-slate-950 text-slate-100 border border-slate-800 flex items-center justify-between gap-2">
+                                                                                <code class="font-mono text-[11px] overflow-x-auto whitespace-nowrap">{cmd}</code>
+                                                                                <CopyButton text=cmd_sig label="คัดลอก" aria_label="คัดลอกคำสั่งแก้ไข" />
+                                                                            </div>
+                                                                        }
+                                                                    })}
+                                                                </div>
+                                                            }
+                                                        }).collect_view()}
+                                                    </div>
+                                                }.into_any()
+                                            } else {
+                                                view! {
+                                                    <div class="p-8 text-center rounded-xl border border-dashed border-slate-300 dark:border-slate-700 space-y-3">
+                                                        <p class="text-xs text-slate-600 dark:text-slate-400">"กดปุ่มด้านบนเพื่อเริ่มตรวจสอบสภาพแวดล้อมของเครื่อง"</p>
+                                                    </div>
+                                                }.into_any()
+                                            }}
+                                        </div>
+                                    }.into_any()
+                                } else if cur_tab == ModalTab::Scan {
                                     view! {
                                         <div class="space-y-5">
                                             {os_mismatch.then(|| view! {

@@ -549,6 +549,71 @@ pub struct QueuedInstallTask {
     pub deep_clean: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum InstallStatusFilter {
+    #[default]
+    All,
+    NotInstalled,
+    Installed,
+    HasUpdate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomPackFile {
+    #[serde(default)]
+    pub mit_pack: u8,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub os: Option<PlatformOS>,
+    #[serde(default)]
+    pub tool_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exported_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedCustomPack {
+    pub ok: bool,
+    pub name: Option<String>,
+    pub tool_ids: Vec<String>,
+    pub ignored_ids: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DoctorCheckStatus {
+    Ok,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvDoctorCheck {
+    pub id: String,
+    pub title: String,
+    pub status: DoctorCheckStatus,
+    pub summary: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fix_command: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnvDoctorReport {
+    pub os: PlatformOS,
+    pub checked_at: String,
+    #[serde(default)]
+    pub checks: Vec<EnvDoctorCheck>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedScript {
     pub filename: &'static str,

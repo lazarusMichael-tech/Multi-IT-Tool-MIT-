@@ -17,8 +17,8 @@ use mit_core::uninstall_policy::get_tool_uninstall_policy;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use crate::bridge::{
-    copy_to_clipboard, doc, local_tz_offset_minutes_for_iso, now_ms, schedule_timeout,
-    TimeoutHandle,
+    copy_to_clipboard, doc, local_tz_offset_minutes_for_iso, now_ms, schedule_interval,
+    schedule_timeout, IntervalHandle, TimeoutHandle,
 };
 use crate::icons::{EmblemSize, PlatformIcon, ToolEmblem, UiIcon};
 
@@ -51,10 +51,12 @@ pub fn DownloadsView(
     available_updates: Signal<HashMap<String, ToolUpdateInfo>>,
     is_checking_updates: Signal<bool>,
     has_checked_updates: Signal<bool>,
+    update_check_error: Signal<Option<String>>,
     queue_ids: Signal<Vec<String>>,
     install_job: Signal<InstallJobState>,
     history: Signal<Vec<DownloadHistoryEntry>>,
     on_run_scan: Callback<()>,
+    on_dismiss_update_error: Callback<()>,
     on_open_tool: Callback<String>,
     on_native_install_tools: Callback<Vec<String>>,
     on_request_uninstall_tool: Callback<String>,
@@ -75,6 +77,12 @@ pub fn DownloadsView(
     let is_installed_expanded = RwSignal::new(true);
     let copied_id = RwSignal::new(Option::<String>::None);
     let copy_timer: StoredValue<Option<TimeoutHandle>, LocalStorage> = StoredValue::new_local(None);
+    let now_tick = RwSignal::new(now_ms() as i64);
+    let rel_timer: StoredValue<Option<IntervalHandle>, LocalStorage> = StoredValue::new_local(
+        schedule_interval(30_000, move || {
+            let _ = now_tick.try_set(now_ms() as i64);
+        }),
+    );
 
     // Close open overflow menus on Escape (and clean up timers/listeners on unmount).
     {
@@ -122,6 +130,7 @@ pub fn DownloadsView(
         on_cleanup(move || {
             remove_key_listener();
             let _ = copy_timer.try_update_value(|slot| *slot = None);
+            let _ = rel_timer.try_update_value(|slot| *slot = None);
         });
     }
 
@@ -350,6 +359,36 @@ pub fn DownloadsView(
                         </button>
                     </div>
                 </div>
+
+                <Show when=move || update_check_error.with(|e| e.is_some())>
+                    {move || update_check_error.get().map(|err_msg| view! {
+                        <div data-testid="downloads-update-error-banner" role="alert" class="px-4 py-3 rounded-xl bg-amber-50/90 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div class="flex items-start sm:items-center gap-2.5 text-xs sm:text-sm text-amber-950 dark:text-amber-200">
+                                <UiIcon name="alert-triangle" class="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+                                <span>{err_msg}</span>
+                            </div>
+                            <div class="flex items-center gap-2 shrink-0">
+                                <button
+                                    type="button"
+                                    on:click=move |_| on_run_scan.run(())
+                                    disabled=move || is_auto_scanning.get() || is_checking_updates.get()
+                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 hover:bg-amber-100/70 dark:hover:bg-amber-900/40 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                                >
+                                    <UiIcon name="refresh" class="w-3.5 h-3.5" />
+                                    <span>"ลองเช็กอีกครั้ง"</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    on:click=move |_| on_dismiss_update_error.run(())
+                                    aria-label="ปิดข้อความแจ้งเตือนอัปเดต"
+                                    class="p-1.5 rounded-lg text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40 cursor-pointer"
+                                >
+                                    <UiIcon name="x" class="w-3.5 h-3.5" />
+                                </button>
+                            </div>
+                        </div>
+                    })}
+                </Show>
 
                 <Show when=move || is_os_mismatched(selected_os.get(), host_os.get())>
                     {move || {
@@ -591,10 +630,25 @@ pub fn DownloadsView(
                                                             <button type="button" data-testid=format!("download-remove-queued-{tool_id_str}") on:click=move |_| on_cancel_tool.run(tid_c.clone()) class="min-w-[96px] px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 dark:hover:border-rose-900/70 transition-colors cursor-pointer whitespace-nowrap">"นำออกจากคิว"</button>
                                                         }.into_any()
                                                     } else if is_failed || is_cancelled {
+                                                        let is_uninstall_retry = item.action == Some(InstallAction::Uninstall);
                                                         view! {
-                                                            <button type="button" on:click=move |_| { if can_native_install { on_native_install_tools.run(vec![tid_r.clone()]); } else { on_request_manual_download.run((tool, selected_os.get_untracked())); } } class="min-w-[84px] inline-flex items-center justify-center gap-1 px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap">
+                                                            <button
+                                                                type="button"
+                                                                on:click=move |_| {
+                                                                    if can_native_install {
+                                                                        if is_uninstall_retry {
+                                                                            on_request_uninstall_tool.run(tid_r.clone());
+                                                                        } else {
+                                                                            on_native_install_tools.run(vec![tid_r.clone()]);
+                                                                        }
+                                                                    } else {
+                                                                        on_request_manual_download.run((tool, selected_os.get_untracked()));
+                                                                    }
+                                                                }
+                                                                class="min-w-[84px] inline-flex items-center justify-center gap-1 px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
+                                                            >
                                                                 <UiIcon name="rotate-ccw" class="w-3 h-3" />
-                                                                <span>{if job_running { "ต่อคิวใหม่" } else { "ลองใหม่" }}</span>
+                                                                <span>{if is_uninstall_retry { "ลองถอนใหม่" } else if job_running { "ต่อคิวใหม่" } else { "ลองใหม่" }}</span>
                                                             </button>
                                                         }.into_any()
                                                     } else {
@@ -1149,10 +1203,11 @@ pub fn DownloadsView(
                                 let has_logs = entry.logs.as_ref().map(|l| !l.is_empty()).unwrap_or(false);
                                 let logs_text = entry.logs.as_ref().map(|l| l.join("\n")).unwrap_or_default();
                                 let eid_rm = entry.id.clone();
-                                let tz_off = local_tz_offset_minutes_for_iso(&entry.timestamp);
-                                let rel_time = format_relative_time_thai_with_offset(&entry.timestamp, now_ms() as i64, tz_off);
+                                let entry_ts = entry.timestamp.clone();
+                                let tz_off = local_tz_offset_minutes_for_iso(&entry_ts);
                                 let entry_os = entry.os;
                                 let entry_status = entry.status;
+                                let entry_action = entry.action;
                                 let title_for_aria = display_title.clone();
                                 let title_for_menu = display_title.clone();
 
@@ -1193,22 +1248,48 @@ pub fn DownloadsView(
                                                     <span>{status_text}</span>
                                                 </span>
                                                 <span class="text-slate-300 dark:text-slate-700" aria-hidden="true">"·"</span>
-                                                <span class="text-slate-500 dark:text-slate-400">{rel_time}</span>
+                                                <span class="text-slate-500 dark:text-slate-400">
+                                                    {move || format_relative_time_thai_with_offset(&entry_ts, now_tick.get(), tz_off)}
+                                                </span>
                                                 <span class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-medium text-slate-600 dark:text-slate-300">{get_platform_display_name(entry_os)}</span>
                                             </div>
                                             <div class="flex items-center justify-end gap-1.5 relative">
                                                 {match tool {
-                                                    Some(t) if is_failed || entry_status == HistoryStatus::Cancelled => view! {
-                                                        {move || {
-                                                            let in_fl = can_native_install && in_flight_map.with(|m| m.contains_key(t.id));
-                                                            let running = is_job_running.get();
-                                                            view! {
-                                                                <button type="button" disabled=in_fl on:click=move |_| { if can_native_install { on_native_install_tools.run(vec![t.id.to_string()]); } else { on_request_manual_download.run((t, entry_os)); } } class="min-w-[92px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap">
-                                                                    {if in_fl { "อยู่ในคิวแล้ว" } else if running && can_native_install { "ต่อคิวใหม่" } else { "ลองอีกครั้ง" }}
-                                                                </button>
-                                                            }
-                                                        }}
-                                                    }.into_any(),
+                                                    Some(t) if is_failed || entry_status == HistoryStatus::Cancelled => {
+                                                        let is_uninstall_entry = entry_action == Some(InstallAction::Uninstall);
+                                                        view! {
+                                                            {move || {
+                                                                let in_fl = can_native_install && in_flight_map.with(|m| m.contains_key(t.id));
+                                                                let running = is_job_running.get();
+                                                                let still_installed = installed_ids.with(|i| i.iter().any(|x| x == t.id));
+                                                                if is_uninstall_entry && !still_installed {
+                                                                    return view! {
+                                                                        <button type="button" on:click=move |_| on_open_tool.run(t.id.to_string()) class="min-w-[92px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap">"เปิดดูคู่มือ"</button>
+                                                                    }.into_any();
+                                                                }
+                                                                view! {
+                                                                    <button
+                                                                        type="button"
+                                                                        disabled=in_fl
+                                                                        on:click=move |_| {
+                                                                            if can_native_install {
+                                                                                if is_uninstall_entry {
+                                                                                    on_request_uninstall_tool.run(t.id.to_string());
+                                                                                } else {
+                                                                                    on_native_install_tools.run(vec![t.id.to_string()]);
+                                                                                }
+                                                                            } else {
+                                                                                on_request_manual_download.run((t, entry_os));
+                                                                            }
+                                                                        }
+                                                                        class="min-w-[92px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                                                                    >
+                                                                        {if in_fl { "อยู่ในคิวแล้ว" } else if is_uninstall_entry { "ลองถอนใหม่" } else if running && can_native_install { "ต่อคิวใหม่" } else { "ลองอีกครั้ง" }}
+                                                                    </button>
+                                                                }.into_any()
+                                                            }}
+                                                        }.into_any()
+                                                    }
                                                     Some(t) => view! {
                                                         <button type="button" on:click=move |_| on_open_tool.run(t.id.to_string()) class="min-w-[92px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap">"เปิดดูคู่มือ"</button>
                                                     }.into_any(),

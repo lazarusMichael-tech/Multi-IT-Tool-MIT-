@@ -297,7 +297,7 @@ pub static INSTALL_SPECS: &[InstallSpecEntry] = &[
     },
     InstallSpecEntry {
         id: "jupyter",
-        windows: winget_spec!("Jupyter.JupyterLab"),
+        windows: winget_spec!("ProjectJupyter.JupyterLab"),
         macos: brew_spec!("jupyterlab"),
     },
     InstallSpecEntry {
@@ -558,7 +558,9 @@ pub fn match_winget_id_to_tool(raw_id: &str) -> Option<&'static str> {
             (Regex::new(r"(?i)^PostgreSQL\.PostgreSQL\.\d+$").unwrap(), "postgresql"),
             (Regex::new(r"(?i)^Microsoft\.DotNet\.SDK\.\d+$").unwrap(), "dotnet-sdk"),
             (Regex::new(r"(?i)^ApacheFriends\.Xampp\.\d+(?:\.\d+)?$").unwrap(), "xampp"),
-            (Regex::new(r"(?i)^Microsoft\.VisualStudio\.\d{4}\.Community$").unwrap(), "visual-studio"),
+            (Regex::new(r"(?i)^Microsoft\.VisualStudio\.\d{4}\.(?:Community|Professional|Enterprise)$").unwrap(), "visual-studio"),
+            (Regex::new(r"(?i)^JetBrains\.IntelliJIDEA\.(?:Community|Ultimate)$").unwrap(), "intellij"),
+            (Regex::new(r"(?i)^JetBrains\.PyCharm\.(?:Community|Professional)$").unwrap(), "pycharm"),
             (Regex::new(r"(?i)^Microsoft\.WSL$").unwrap(), "wsl-ubuntu"),
             (Regex::new(r"(?i)^PHP\.PHP(?:\.NTS)?\.\d+\.\d+$").unwrap(), "php"),
         ]
@@ -779,7 +781,7 @@ pub async fn check_available_updates(
 
     if cfg!(target_os = "macos") {
         let mut cmd = build_installer_command("brew", &["outdated", "--json=v2"]);
-        match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
+        match tokio::time::timeout(Duration::from_secs(30), cmd.output()).await {
             Ok(Ok(output)) => {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 if output.status.success() {
@@ -802,7 +804,7 @@ pub async fn check_available_updates(
                 error = Some(missing_binary_hint("brew", &err));
             }
             Err(_) => {
-                error = Some("ตรวจสอบอัปเดต Homebrew เกินเวลาที่กำหนด (timeout 15 วินาที)".to_string());
+                error = Some("ตรวจสอบอัปเดต Homebrew เกินเวลาที่กำหนด (timeout 30 วินาที)".to_string());
             }
         }
     } else {
@@ -810,11 +812,13 @@ pub async fn check_available_updates(
             "winget",
             &[
                 "upgrade",
+                "--source",
+                "winget",
                 "--accept-source-agreements",
                 "--disable-interactivity",
             ],
         );
-        match tokio::time::timeout(Duration::from_secs(15), cmd.output()).await {
+        match tokio::time::timeout(Duration::from_secs(35), cmd.output()).await {
             Ok(Ok(output)) => {
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 let stderr = String::from_utf8_lossy(&output.stderr);
@@ -839,7 +843,7 @@ pub async fn check_available_updates(
                 error = Some(missing_binary_hint("winget", &err));
             }
             Err(_) => {
-                error = Some("ตรวจสอบอัปเดต winget เกินเวลาที่กำหนด (timeout 15 วินาที)".to_string());
+                error = Some("ตรวจสอบอัปเดต winget เกินเวลาที่กำหนด (timeout 35 วินาที — ลองกดตรวจสอบอีกครั้งเมื่อเครือข่ายพร้อม)".to_string());
             }
         }
     }
@@ -916,6 +920,70 @@ pub(crate) fn is_brew_not_installed(bin: &str, captured_output: &[String]) -> bo
         && captured_output
             .iter()
             .any(|line| line.to_ascii_lowercase().contains("not installed"))
+}
+
+/// Returns true when the installer/uninstaller succeeded but Windows requests a reboot
+/// (e.g. MSI `ERROR_SUCCESS_REBOOT_REQUIRED = 3010` or winget `0x8A150011`).
+pub fn is_reboot_required_exit_code(bin: &str, status_code: Option<i32>) -> bool {
+    const ERROR_SUCCESS_REBOOT_REQUIRED: i32 = 3010;
+    const WINGET_REBOOT_REQUIRED_FOR_INSTALL: i32 = 0x8A15_0011_u32 as i32; // -1978335215
+    const WINGET_REBOOT_INITIATED: i32 = 0x8A15_0012_u32 as i32; // -1978335214
+
+    bin == "winget"
+        && matches!(
+            status_code,
+            Some(ERROR_SUCCESS_REBOOT_REQUIRED)
+                | Some(WINGET_REBOOT_REQUIRED_FOR_INSTALL)
+                | Some(WINGET_REBOOT_INITIATED)
+        )
+}
+
+/// Translates common Windows / winget / MSI exit codes into clear Thai guidance for students.
+pub fn describe_installer_exit_code(
+    bin: &str,
+    status_code: Option<i32>,
+    action_verb: &str,
+) -> String {
+    const ERROR_CANCELLED: i32 = 1223;
+    const ERROR_INSTALL_USEREXIT: i32 = 1602;
+    const ERROR_INSTALL_FAILURE: i32 = 1603;
+    const ERROR_INSTALL_ALREADY_RUNNING: i32 = 1618;
+    const WINGET_INSTALLER_ABORTED: i32 = 0x8A15_0010_u32 as i32; // -1978335216
+    const WINGET_HASH_MISMATCH: i32 = 0x8A15_0019_u32 as i32; // -1978335207
+    const WINGET_NO_NETWORK: i32 = 0x8A15_000E_u32 as i32; // -1978335218
+    const WINGET_INSTALL_IN_PROGRESS: i32 = 0x8A15_002D_u32 as i32; // -1978335187
+    const WINGET_PACKAGE_IN_USE: i32 = 0x8A15_0039_u32 as i32; // -1978335175
+    const WINGET_ELEVATION_REQUIRED: i32 = 0x8A15_0056_u32 as i32; // -1978335146
+    const WINHTTP_NAME_NOT_RESOLVED: i32 = 0x8007_2EE7_u32 as i32; // -2147012889
+
+    if bin == "winget" {
+        match status_code {
+            Some(ERROR_CANCELLED | ERROR_INSTALL_USEREXIT | WINGET_INSTALLER_ABORTED) => {
+                return format!("การ{action_verb}ถูกยกเลิก (ผู้ใช้กดปฏิเสธหน้าต่างสิทธิ์ผู้ดูแลระบบ UAC หรือปิดตัวติดตั้ง)");
+            }
+            Some(WINGET_ELEVATION_REQUIRED) => {
+                return format!("การ{action_verb}จำเป็นต้องใช้สิทธิ์ผู้ดูแลระบบ (Administrator) กรุณากดยืนยันหน้าต่าง UAC");
+            }
+            Some(WINGET_HASH_MISMATCH) => {
+                return "ตรวจสอบ Hash ของไฟล์ติดตั้งไม่ผ่าน (เซิร์ฟเวอร์ต้นทางอาจกำลังอัปเดตเวอร์ชันใหม่ กรุณาลองใหม่ภายหลังหรือดาวน์โหลดเอง)".to_string();
+            }
+            Some(WINGET_NO_NETWORK | WINHTTP_NAME_NOT_RESOLVED) => {
+                return "ไม่สามารถเชื่อมต่ออินเทอร์เน็ตหรือคลังแพ็กเกจได้ กรุณาตรวจสอบเครือข่ายแล้วลองใหม่".to_string();
+            }
+            Some(ERROR_INSTALL_ALREADY_RUNNING | WINGET_INSTALL_IN_PROGRESS) => {
+                return "มีตัวติดตั้ง Windows Installer อื่นกำลังทำงานอยู่ในระบบ กรุณารอสักครู่แล้วลองใหม่".to_string();
+            }
+            Some(ERROR_INSTALL_FAILURE | WINGET_PACKAGE_IN_USE) => {
+                return format!("การ{action_verb}ไม่สำเร็จ (อาจมีโปรแกรมดังกล่าวเปิดใช้งานค้างอยู่ กรุณาปิดโปรแกรมนั้นก่อนแล้วลองใหม่)");
+            }
+            _ => {}
+        }
+    }
+
+    let code_label = status_code
+        .map(|c| c.to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    format!("การ{action_verb}สิ้นสุดด้วยรหัสสถานะ {code_label}")
 }
 
 /// Thread-safe singleton state tracking active native install execution and cancellation.
@@ -1002,8 +1070,16 @@ pub(crate) fn terminate_process_tree(pid: u32) {
 }
 
 #[cfg(not(windows))]
-pub(crate) fn terminate_process_tree(_pid: u32) {
-    // Non-Windows cancellation terminates the spawned child via `tokio::select!` + `child.kill()`.
+pub(crate) fn terminate_process_tree(pid: u32) {
+    // Commands spawned on Unix use `process_group(0)` so PGID == PID.
+    // Signal the entire process group (e.g. `brew` + child `curl`/`ruby`) cleanly without any shell.
+    let pgid = format!("-{pid}");
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &pgid])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 pub(crate) fn build_installer_command(bin: &str, args: &[&str]) -> TokioCommand {
@@ -1013,6 +1089,12 @@ pub(crate) fn build_installer_command(bin: &str, args: &[&str]) -> TokioCommand 
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        std_cmd.process_group(0);
+    }
 
     #[cfg(windows)]
     {
@@ -2066,6 +2148,27 @@ where
             });
             SingleInstallOutcome::Success
         }
+        Ok(status) if is_reboot_required_exit_code(bin, status.code()) => {
+            let done_msg = if is_update {
+                "อัปเดตเรียบร้อยแล้ว (แนะนำรีสตาร์ทเครื่องเพื่อให้การตั้งค่ามีผลสมบูรณ์)"
+            } else {
+                "ติดตั้งเรียบร้อยแล้ว (แนะนำรีสตาร์ทเครื่องเพื่อให้การตั้งค่ามีผลสมบูรณ์)"
+            };
+            on_progress(NativeInstallProgressEvent {
+                job_id: job_id.to_string(),
+                tool_id: tool_id.to_string(),
+                action: Some(action_label),
+                index,
+                total,
+                status: "success",
+                message: Some(done_msg.to_string()),
+                log_line: None,
+                progress: Some(100),
+                phase: Some("completed"),
+                transferred_text: last_transferred,
+            });
+            SingleInstallOutcome::Success
+        }
         Ok(status) if is_already_up_to_date(bin, status.code(), &run_result.captured_lines) => {
             on_progress(NativeInstallProgressEvent {
                 job_id: job_id.to_string(),
@@ -2102,17 +2205,10 @@ where
             SingleInstallOutcome::Failed(msg)
         }
         Ok(status) => {
-            let code_label = status
-                .code()
-                .map(|c| c.to_string())
-                .unwrap_or_else(|| "unknown".to_string());
-            let msg = format!(
-                "{} {code_label}",
-                if is_update {
-                    "การอัปเดตสิ้นสุดด้วยรหัสสถานะ"
-                } else {
-                    "การติดตั้งสิ้นสุดด้วยรหัสสถานะ"
-                }
+            let msg = describe_installer_exit_code(
+                bin,
+                status.code(),
+                if is_update { "อัปเดต" } else { "ติดตั้ง" },
             );
             on_progress(NativeInstallProgressEvent {
                 job_id: job_id.to_string(),
@@ -2665,5 +2761,24 @@ Unknown Tool                          Python.Python.3.13             Unknown    
         assert!(res.timed_out);
         assert!(!res.cancelled_now);
         assert!(state.active_pid.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn recognizes_reboot_codes_friendly_exit_errors_and_ide_families() {
+        assert!(is_reboot_required_exit_code("winget", Some(3010)));
+        assert!(is_reboot_required_exit_code("winget", Some(-1_978_335_215)));
+        assert!(!is_reboot_required_exit_code("brew", Some(3010)));
+
+        let uac_msg = describe_installer_exit_code("winget", Some(1223), "ติดตั้ง");
+        assert!(uac_msg.contains("UAC"));
+        let hash_msg = describe_installer_exit_code("winget", Some(-1_978_335_207), "ติดตั้ง");
+        assert!(hash_msg.contains("Hash"));
+        let net_msg = describe_installer_exit_code("winget", Some(-1_978_335_218), "อัปเดต");
+        assert!(net_msg.contains("อินเทอร์เน็ต"));
+
+        assert_eq!(match_winget_id_to_tool("ProjectJupyter.JupyterLab"), Some("jupyter"));
+        assert_eq!(match_winget_id_to_tool("JetBrains.IntelliJIDEA.Ultimate"), Some("intellij"));
+        assert_eq!(match_winget_id_to_tool("JetBrains.PyCharm.Professional"), Some("pycharm"));
+        assert_eq!(match_winget_id_to_tool("Microsoft.VisualStudio.2022.Enterprise"), Some("visual-studio"));
     }
 }
