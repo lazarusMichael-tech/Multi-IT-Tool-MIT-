@@ -2,6 +2,7 @@ pub mod doctor;
 pub mod installer;
 pub mod scanner;
 pub mod security;
+pub mod shortcut;
 pub mod uninstaller;
 
 use std::collections::HashSet;
@@ -17,6 +18,10 @@ use crate::installer::{
 use crate::scanner::{scan_installed_tools, SystemCheckPayload};
 use crate::security::{
     is_allowed_external_url, is_trusted_webview_url, validate_install_tool_ids,
+};
+use crate::shortcut::{
+    create_desktop_shortcut, get_desktop_shortcut_status, CreateDesktopShortcutResult,
+    DesktopShortcutStatus,
 };
 use crate::uninstaller::uninstall_single_tool;
 
@@ -140,6 +145,16 @@ fn mit_cancel_install(state: State<'_, InstallerState>) -> CancelInstallResult {
 }
 
 #[tauri::command]
+fn mit_get_desktop_shortcut_status() -> DesktopShortcutStatus {
+    get_desktop_shortcut_status()
+}
+
+#[tauri::command]
+fn mit_create_desktop_shortcut() -> CreateDesktopShortcutResult {
+    create_desktop_shortcut()
+}
+
+#[tauri::command]
 fn mit_open_external_url(url: String) -> Result<(), String> {
     if !is_allowed_external_url(&url) {
         return Err("อนุญาตให้เปิดเฉพาะลิงก์ภายนอกแบบ HTTPS ที่ปลอดภัยเท่านั้น".to_string());
@@ -174,6 +189,8 @@ pub fn run() {
             mit_install_batch,
             mit_uninstall_tool,
             mit_cancel_install,
+            mit_get_desktop_shortcut_status,
+            mit_create_desktop_shortcut,
             mit_open_external_url
         ])
         .on_window_event(|window, event| {

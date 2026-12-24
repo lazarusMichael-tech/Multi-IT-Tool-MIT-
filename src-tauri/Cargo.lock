@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "multi-it-tool"
-version = "1.13.0"
+version = "1.14.0"
 dependencies = [
  "chrono",
  "open",
@@ -1750,6 +1750,7 @@ dependencies = [
  "tauri-build",
  "tokio",
  "url",
+ "windows",
 ]
 
 [[package]]

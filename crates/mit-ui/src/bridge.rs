@@ -126,6 +126,32 @@ struct OpenUrlArgs<'a> {
     url: &'a str,
 }
 
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopShortcutStatus {
+    pub supported: bool,
+    pub exists: bool,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateDesktopShortcutResult {
+    pub ok: bool,
+    #[allow(dead_code)]
+    pub already_existed: bool,
+    #[allow(dead_code)]
+    pub path: Option<String>,
+    pub message: String,
+}
+
+pub async fn get_desktop_shortcut_status() -> Result<DesktopShortcutStatus, String> {
+    tauri_invoke("mit_get_desktop_shortcut_status", &EmptyArgs {}).await
+}
+
+pub async fn create_desktop_shortcut() -> Result<CreateDesktopShortcutResult, String> {
+    tauri_invoke("mit_create_desktop_shortcut", &EmptyArgs {}).await
+}
+
 pub async fn scan_installed_tools(tool_ids: &[String]) -> Result<SystemCheckPayload, String> {
     tauri_invoke("mit_scan_installed_tools", &ScanArgs { tool_ids }).await
 }

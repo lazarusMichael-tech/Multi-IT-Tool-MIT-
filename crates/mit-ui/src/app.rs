@@ -30,7 +30,8 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 use crate::bridge::{
-    cancel_install, check_available_updates, detect_browser_host_os, install_tool,
+    cancel_install, check_available_updates, create_desktop_shortcut, detect_browser_host_os,
+    get_desktop_shortcut_status, install_tool,
     is_tauri_runtime, listen_install_progress, load_json, now_iso_string, now_ms,
     open_external_url, run_env_doctor, save_json, scan_installed_tools, schedule_timeout,
     scroll_to_top, sleep_ms, storage_get, storage_remove, storage_set, sync_html_dark_class,
@@ -167,6 +168,8 @@ pub fn App() -> impl IntoView {
     let update_check_error = RwSignal::new(Option::<String>::None);
     let doctor_report = RwSignal::new(Option::<EnvDoctorReport>::None);
     let is_running_doctor = RwSignal::new(false);
+    let desktop_shortcut_supported = RwSignal::new(false);
+    let desktop_shortcut_exists = RwSignal::new(false);
     let toast_notice = RwSignal::new(Option::<ToastNotice>::None);
     let toast_timer: StoredValue<Option<TimeoutHandle>, LocalStorage> = StoredValue::new_local(None);
     let install_job = RwSignal::new(create_idle_install_job());
@@ -369,8 +372,38 @@ pub fn App() -> impl IntoView {
         });
     });
 
+    let handle_create_desktop_shortcut = Callback::new(move |_: ()| {
+        if !is_native {
+            return;
+        }
+        spawn_local(async move {
+            match create_desktop_shortcut().await {
+                Ok(res) => {
+                    if res.ok {
+                        desktop_shortcut_exists.set(true);
+                        show_toast.run((ToastKind::Success, res.message));
+                    } else {
+                        show_toast.run((ToastKind::Warn, res.message));
+                    }
+                }
+                Err(_) => {
+                    show_toast.run((
+                        ToastKind::Warn,
+                        "ไม่สามารถสร้างทางลัดบนหน้า Desktop ได้".to_string(),
+                    ));
+                }
+            }
+        });
+    });
+
     // Launch & focus auto-scan (120s cooldown)
     if is_native {
+        spawn_local(async move {
+            if let Ok(status) = get_desktop_shortcut_status().await {
+                desktop_shortcut_supported.set(status.supported);
+                desktop_shortcut_exists.set(status.exists);
+            }
+        });
         trigger_native_scan.run(());
         trigger_update_check.run(());
 
@@ -1211,6 +1244,9 @@ pub fn App() -> impl IntoView {
                 is_checking_updates=is_checking_updates.into()
                 is_auto_scanning=is_auto_scanning.into()
                 is_open_mobile=is_mobile_sidebar_open.into()
+                desktop_shortcut_supported=desktop_shortcut_supported.into()
+                desktop_shortcut_exists=desktop_shortcut_exists.into()
+                on_create_desktop_shortcut=handle_create_desktop_shortcut
                 on_select_category=handle_select_category
                 on_select_os=handle_request_select_os
                 on_switch_to_host=handle_switch_to_host

@@ -27,6 +27,9 @@ pub fn Sidebar(
     is_checking_updates: Signal<bool>,
     is_auto_scanning: Signal<bool>,
     is_open_mobile: Signal<bool>,
+    desktop_shortcut_supported: Signal<bool>,
+    desktop_shortcut_exists: Signal<bool>,
+    on_create_desktop_shortcut: Callback<()>,
     on_select_category: Callback<ToolCategoryId>,
     on_select_os: Callback<PlatformOS>,
     on_switch_to_host: Callback<()>,
@@ -340,6 +343,32 @@ pub fn Sidebar(
                             {move || queue_count.get()}
                         </span>
                     </button>
+
+                    <Show when=move || desktop_shortcut_supported.get()>
+                        <button
+                            type="button"
+                            data-testid="sidebar-desktop-shortcut-btn"
+                            on:click=move |_| {
+                                on_create_desktop_shortcut.run(());
+                                on_close_mobile.run(());
+                            }
+                            class="w-full flex items-center justify-center gap-1.5 py-1.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white bg-slate-50/80 hover:bg-slate-100 dark:bg-slate-800/50 dark:hover:bg-slate-800 border border-slate-200/80 dark:border-slate-700/70 transition-colors cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-blue-600"
+                        >
+                            {move || {
+                                if desktop_shortcut_exists.get() {
+                                    view! {
+                                        <UiIcon name="check-circle" class="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                        <span>"มีทางลัดบน Desktop แล้ว"</span>
+                                    }.into_any()
+                                } else {
+                                    view! {
+                                        <UiIcon name="monitor" class="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                                        <span>"สร้างทางลัดบน Desktop"</span>
+                                    }.into_any()
+                                }
+                            }}
+                        </button>
+                    </Show>
 
                     <button
                         type="button"

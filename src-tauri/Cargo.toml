@@ -1,6 +1,6 @@
 [package]
 name = "multi-it-tool"
-version = "1.13.0"
+version = "1.14.0"
 description = "Multi IT Tool (MIT) — ศูนย์รวมเครื่องมือ คู่มือติดตั้ง และระบบติดตั้งอัตโนมัติสำหรับนักศึกษาสายไอที"
 authors = ["Multi IT Tool"]
 edition = "2021"
@@ -22,6 +22,15 @@ regex = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 url = "2"
 open = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Storage_Packaging_Appx",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
 
 [profile.dev]
 # Trim heavy Windows SDK / Tauri debug symbols while preserving line-level backtraces

@@ -1,7 +1,7 @@
 {
   "name": "multi-it-tool",
   "private": true,
-  "version": "1.13.0",
+  "version": "1.14.0",
   "description": "Multi IT Tool (MIT) — ศูนย์รวมเครื่องมือ คู่มือติดตั้ง และระบบติดตั้งอัตโนมัติสำหรับนักศึกษาสายไอที (Full-Stack Rust + Tauri v2)",
   "type": "module",
   "scripts": {
