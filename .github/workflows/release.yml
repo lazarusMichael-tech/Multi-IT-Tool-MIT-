@@ -124,14 +124,23 @@ jobs:
         # Optional: configure APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD,
         # APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID in GitHub Secrets
         # to enable Apple Developer ID signing and notarization for direct macOS distribution.
+        # Tauri treats empty-string APPLE_* env vars as set and tries to decode an empty .p12 certificate.
+        # Export them only when the corresponding GitHub Secret is non-empty.
         env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: node scripts/run-tauri-release.mjs build --target universal-apple-darwin --bundles dmg
+          _APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          _APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          _APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          _APPLE_ID: ${{ secrets.APPLE_ID }}
+          _APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          _APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "${_APPLE_CERTIFICATE:-}" ]; then export APPLE_CERTIFICATE="$_APPLE_CERTIFICATE"; fi
+          if [ -n "${_APPLE_CERTIFICATE_PASSWORD:-}" ]; then export APPLE_CERTIFICATE_PASSWORD="$_APPLE_CERTIFICATE_PASSWORD"; fi
+          if [ -n "${_APPLE_SIGNING_IDENTITY:-}" ]; then export APPLE_SIGNING_IDENTITY="$_APPLE_SIGNING_IDENTITY"; fi
+          if [ -n "${_APPLE_ID:-}" ]; then export APPLE_ID="$_APPLE_ID"; fi
+          if [ -n "${_APPLE_PASSWORD:-}" ]; then export APPLE_PASSWORD="$_APPLE_PASSWORD"; fi
+          if [ -n "${_APPLE_TEAM_ID:-}" ]; then export APPLE_TEAM_ID="$_APPLE_TEAM_ID"; fi
+          node scripts/run-tauri-release.mjs build --target universal-apple-darwin --bundles dmg
 
       - name: Collect macOS artifacts and SHA-256 checksum
         run: |
