@@ -91,19 +91,6 @@ npm run desktop:mac    # macOS (.dmg / .app)
 
 ---
 
-## การเผยแพร่และข้อกำหนดร้านค้า (Distribution & Store Notes)
-
-- **Microsoft Store (Windows — MSIX)**: ส่งแอปแบบ **`.msix` (`runFullTrust`)** ผ่าน [Microsoft Partner Center](https://partner.microsoft.com/dashboard) โดย Microsoft จะ **re-sign ให้อัตโนมัติฟรี** และไม่ติดคำเตือน SmartScreen
-  - ตั้งค่า GitHub Repository Secrets (จาก **Product management → Product identity**):
-    - `MSIX_IDENTITY_NAME`
-    - `MSIX_PUBLISHER`
-    - `MSIX_PUBLISHER_DISPLAY_NAME`
-  - ใช้ [PRIVACY.md](PRIVACY.md) เป็นนโยบายความเป็นส่วนตัว และยังคงบิลด์ Win32 NSIS `.exe` (`/S` silent install/uninstall) คู่กันบน GitHub Releases
-- **macOS (Direct Distribution + Apple Notarization)**: เนื่องจากฟีเจอร์หลักของ MIT คือการเรียก `Homebrew` (`brew install/upgrade/uninstall`), สแกน `/Applications`, และตรวจสุขภาพเครื่องผ่าน CLI ซึ่งขัดกับข้อบังคับ **App Sandbox** และ **Guideline 2.5.2** ของ Mac App Store จึงแจกจ่ายฝั่ง macOS ผ่านไฟล์ Universal `.dmg` (รองรับ Apple Silicon + Intel) โดย workflow `.github/workflows/release.yml` บิลด์บน `macos-15-intel` และรองรับการเซ็น/Notarize อัตโนมัติทันทีเมื่อตั้งค่า Secrets (`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`)
-- **ปล่อยเวอร์ชันใหม่ผ่าน GitHub Releases**: เมื่อรัน `git tag -a v1.14.0 -m "Release v1.14.0" && git push origin v1.14.0` ระบบ GitHub Actions จะบิลด์ทั้ง **Windows NSIS `.exe`**, **Windows MSIX `.msix`**, และ **macOS Universal `.dmg`** พร้อม `SHA256SUMS.txt` แล้วสร้าง Draft Release ให้อัตโนมัติ (สามารถสั่งรันแยกฝั่งผ่าน `workflow_dispatch` พร้อมตัวเลือก `platform: all | windows-only | macos-only` ได้ด้วย)
-
----
-
 ## แจ้งปัญหาและสัญญาอนุญาต
 
 - **แจ้งบั๊ก / เสนอฟีเจอร์:** [GitHub Issues](https://github.com/lazarusMichael-tech/Multi-IT-Tool-MIT-/issues)
